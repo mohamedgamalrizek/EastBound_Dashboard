@@ -1,0 +1,177 @@
+{
+  "info": {
+    "name": "FLOWTT — Leads API v1",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Set base_url and app_key from System Settings → API & integrations. Every successful POST creates a new lead, including repeated sends. See LEADS_API.md."
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://flowtt.test",
+      "type": "string"
+    },
+    {
+      "key": "app_key",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Create lead",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-App-Key",
+            "value": "{{app_key}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"Ahmed Hassan\",\n  \"email\": \"ahmed@example.com\",\n  \"phone\": \"+201000000000\",\n  \"website\": \"Egypt Tours\",\n  \"language\": \"English\",\n  \"country\": \"Egypt\",\n  \"campaign_source\": \"Google Ads\",\n  \"subject\": \"Tour packages\",\n  \"destinations\": \"Cairo, Luxor\",\n  \"from_date\": \"2026-11-01\",\n  \"to_date\": \"2026-11-07\",\n  \"duration\": 7,\n  \"adults\": 2,\n  \"children\": 0,\n  \"budget\": \"high\",\n  \"budget_amount\": 3000,\n  \"value\": 2500,\n  \"comments\": \"عايز برنامج شامل الإقامة\",\n  \"created_at\": \"2026-10-16 10:00:00\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/leads",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "leads"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([201]));",
+              "pm.test(\"JSON response\", () => pm.response.to.be.json);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Invalid key — expects 401",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-App-Key",
+            "value": "invalid-test-key"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"Ahmed Hassan\",\n  \"email\": \"ahmed@example.com\",\n  \"phone\": \"+201000000000\",\n  \"website\": \"Egypt Tours\",\n  \"language\": \"English\",\n  \"country\": \"Egypt\",\n  \"campaign_source\": \"Google Ads\",\n  \"subject\": \"Tour packages\",\n  \"destinations\": \"Cairo, Luxor\",\n  \"from_date\": \"2026-11-01\",\n  \"to_date\": \"2026-11-07\",\n  \"duration\": 7,\n  \"adults\": 2,\n  \"children\": 0,\n  \"budget\": \"high\",\n  \"budget_amount\": 3000,\n  \"value\": 2500,\n  \"comments\": \"عايز برنامج شامل الإقامة\",\n  \"created_at\": \"2026-10-16 10:00:00\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/leads",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "leads"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([401]));",
+              "pm.test(\"JSON response\", () => pm.response.to.be.json);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Invalid duration — expects 422",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-App-Key",
+            "value": "{{app_key}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"full_name\": \"Ahmed Hassan\",\n  \"email\": \"ahmed@example.com\",\n  \"phone\": \"+201000000000\",\n  \"website\": \"Egypt Tours\",\n  \"language\": \"English\",\n  \"country\": \"Egypt\",\n  \"campaign_source\": \"Google Ads\",\n  \"subject\": \"Tour packages\",\n  \"destinations\": \"Cairo, Luxor\",\n  \"from_date\": \"2026-11-01\",\n  \"to_date\": \"2026-11-07\",\n  \"duration\": 99,\n  \"adults\": 2,\n  \"children\": 0,\n  \"budget\": \"high\",\n  \"budget_amount\": 3000,\n  \"value\": 2500,\n  \"comments\": \"عايز برنامج شامل الإقامة\",\n  \"created_at\": \"2026-10-16 10:00:00\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": {
+          "raw": "{{base_url}}/api/v1/leads",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "api",
+            "v1",
+            "leads"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"Expected status\", () => pm.expect(pm.response.code).to.be.oneOf([422]));",
+              "pm.test(\"JSON response\", () => pm.response.to.be.json);"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

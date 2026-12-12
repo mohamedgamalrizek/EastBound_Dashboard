@@ -1,0 +1,21 @@
+export type SystemPreferences = {
+    system_name: string;
+    app_title: string;
+    tagline: string;
+    company_name: string;
+    company_email: string;
+    company_phone: string;
+    company_website: string;
+    company_address: string;
+    tax_number: string;
+    document_footer: string;
+    login_heading: string;
+    login_description: string;
+    login_help: string;
+    support_email: string;
+    announcement: string;
+    booking_notice_days: number;
+    sla_minutes: number;
+    logo_url: string | null;
+    favicon_url: string | null;
+};

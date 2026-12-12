@@ -1,0 +1,79 @@
+<?php
+
+use App\Http\Controllers\AccountingController;
+use App\Http\Controllers\B2bController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\HotelController;
+use App\Http\Controllers\InsightsController;
+use App\Http\Controllers\MailSettingController;
+use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\RoleAccessController;
+use App\Http\Controllers\SystemSettingController;
+use App\Http\Controllers\TripController;
+use App\Http\Controllers\UserAccessController;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
+use Inertia\Inertia;
+use Inertia\Response;
+
+Route::get('/', function (): RedirectResponse {
+    return to_route('login');
+})->name('home');
+
+Route::get('system-assets/{asset}', [SystemSettingController::class, 'asset'])->name('system-settings.asset');
+
+Route::middleware(['auth', 'verified'])->group(function () {
+    Route::get('notifications', [NotificationController::class, 'index'])->name('notifications.index');
+    Route::get('notifications/feed', [NotificationController::class, 'feed'])->name('notifications.feed');
+    Route::post('notifications/read-all', [NotificationController::class, 'readAll'])->name('notifications.read-all');
+    Route::post('notifications/{notification}/read', [NotificationController::class, 'update'])->whereUuid('notification')->name('notifications.update');
+    Route::get('notifications/{notification}/open', [NotificationController::class, 'open'])->whereUuid('notification')->name('notifications.open');
+    Route::post('insights/websites', [InsightsController::class, 'website'])->name('insights.website');
+    Route::get('insights', [InsightsController::class, 'index'])->name('insights.index');
+    Route::get('flow', function (Request $request): Response {
+        abort_if($request->user()->workflowRole() === 'b2b', 403);
+
+        return Inertia::render('FlowMap');
+    })->name('flow');
+    Route::get('hotels', [HotelController::class, 'index'])->name('hotels.index');
+    Route::post('hotels', [HotelController::class, 'store'])->name('hotels.store');
+    Route::post('hotels/{hotel}/categories', [HotelController::class, 'category'])->name('hotels.category');
+    Route::get('accounting', [AccountingController::class, 'index'])->name('accounting.index');
+    Route::post('accounting/vendors', [AccountingController::class, 'vendor'])->name('accounting.vendor');
+    Route::post('accounting/vendors/{vendor}/transactions', [AccountingController::class, 'transaction'])->name('accounting.transaction');
+    Route::post('accounting/expenses', [AccountingController::class, 'expense'])->name('accounting.expense');
+    Route::delete('accounting/expenses/{expense}', [AccountingController::class, 'destroyExpense'])->name('accounting.destroyExpense');
+    Route::get('accounting/expenses/{expense}/receipt', [AccountingController::class, 'receipt'])->name('accounting.receipt');
+    Route::get('b2b', [B2bController::class, 'index'])->name('b2b.index');
+    Route::post('b2b/bookings/{booking}/payments', [B2bController::class, 'payment'])->name('b2b.payment');
+    Route::get('b2b/bookings/{booking}/payments/{payment}/receipt', [B2bController::class, 'receipt'])->name('b2b.receipt');
+    Route::get('b2b/bookings/{booking}/travelers/{index}/copy', [B2bController::class, 'travelerCopy'])->whereNumber('index')->name('b2b.travelerCopy');
+    Route::post('b2b/tailor-made', [B2bController::class, 'tailorMade'])->name('b2b.tailorMade');
+    Route::post('b2b/packages', [B2bController::class, 'package'])->name('b2b.package');
+    Route::post('b2b/packages/{package}/book', [B2bController::class, 'book'])->name('b2b.book');
+    Route::post('b2b/bookings/{booking}', [B2bController::class, 'decision'])->name('b2b.decision');
+    Route::delete('b2b/partners/{user}', [B2bController::class, 'destroyPartner'])->name('b2b.destroyPartner');
+    Route::post('b2b/partners', [B2bController::class, 'partner'])->name('b2b.partner');
+    Route::get('trips', [TripController::class, 'index'])->name('trips.index');
+    Route::post('trips', [TripController::class, 'store'])->name('trips.store');
+    Route::get('trips/{trip}', [TripController::class, 'show'])->name('trips.show');
+    Route::post('trips/{trip}', [TripController::class, 'update'])->name('trips.update');
+    Route::get('trips/{trip}/passport/{traveler}', [TripController::class, 'passport'])->name('trips.passport');
+    Route::get('trips/{trip}/proof/{payment}', [TripController::class, 'proof'])->name('trips.proof');
+    Route::get('dashboard', DashboardController::class)->name('dashboard');
+    Route::post('system-settings/mail', [MailSettingController::class, 'update'])->middleware('throttle:mail-settings')->name('system-settings.mail.update');
+    Route::post('system-settings/mail/test', [MailSettingController::class, 'test'])->middleware('throttle:mail-test')->name('system-settings.mail.test');
+    Route::post('system-settings/lead-api-key', [SystemSettingController::class, 'leadApiKey'])->middleware('throttle:10,1')->name('system-settings.lead-api-key');
+    Route::get('system-settings', [SystemSettingController::class, 'index'])->name('system-settings.index');
+    Route::post('system-settings', [SystemSettingController::class, 'update'])->name('system-settings.update');
+    Route::get('roles', [RoleAccessController::class, 'index'])->name('roles.index');
+    Route::post('roles', [RoleAccessController::class, 'store'])->name('roles.store');
+    Route::put('roles/{role}', [RoleAccessController::class, 'update'])->name('roles.update');
+    Route::delete('roles/{role}', [RoleAccessController::class, 'destroy'])->name('roles.destroy');
+    Route::get('users', [UserAccessController::class, 'index'])->name('users.index');
+    Route::post('users', [UserAccessController::class, 'store'])->name('users.store');
+    Route::patch('users/{user}', [UserAccessController::class, 'update'])->name('users.update');
+});
+
+require __DIR__.'/settings.php';

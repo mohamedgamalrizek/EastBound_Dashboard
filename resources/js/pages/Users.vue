@@ -1,0 +1,196 @@
+<script setup lang="ts">
+import { index as rolesIndex } from '@/routes/roles';
+import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
+import { ref } from 'vue';
+import { store, update } from '@/routes/users';
+type Account = {
+    id: number;
+    name: string;
+    email: string;
+    role: string;
+    team: string | null;
+    active: boolean;
+};
+defineProps<{ users: Account[]; roles: Record<string, string> }>();
+const page = usePage();
+const form = useForm({
+    name: '',
+    email: '',
+    password: '',
+    role: 'rep',
+    team: '',
+});
+const editing = ref<number | null>(null);
+const edit = useForm({ role: 'rep', team: '', active: true });
+const saved = ref(false);
+function start(user: Account) {
+    editing.value = user.id;
+    edit.role = user.role;
+    edit.team = user.team || '';
+    edit.active = user.active;
+    edit.clearErrors();
+}
+function create() {
+    form.post(store.url(), {
+        onSuccess: () => {
+            form.reset();
+            saved.value = true;
+        },
+    });
+}
+function save() {
+    if (editing.value)
+        edit.patch(update.url(editing.value), {
+            onSuccess: () => {
+                editing.value = null;
+                saved.value = true;
+            },
+        });
+}
+</script>
+<template>
+    <div>
+        <Head title="Accounts & Access" />
+        <p class="flow-muted">Administration / Accounts</p>
+        <h1>Account &amp; Access</h1>
+        <div style="display: flex; gap: 8px; margin: 16px 0">
+            <span class="flow-button primary">Users</span
+            ><Link :href="rolesIndex()" class="flow-button"
+                >Roles &amp; Permissions</Link
+            >
+        </div>
+
+        <section class="flow-card">
+            <h2>Create account</h2>
+            <form class="flow-body" @submit.prevent="create">
+                <div class="flow-form">
+                    <label
+                        >Name<input
+                            v-model="form.name"
+                            required
+                            autocomplete="name" /></label
+                    ><label
+                        >Email<input
+                            v-model="form.email"
+                            type="email"
+                            required
+                            autocomplete="email" /></label
+                    ><label
+                        >Initial password<input
+                            v-model="form.password"
+                            type="password"
+                            minlength="12"
+                            required
+                            autocomplete="new-password" /></label
+                    ><label
+                        >Role<select v-model="form.role">
+                            <option
+                                v-for="(title, key) in roles"
+                                :key="key"
+                                :value="key"
+                            >
+                                {{ title }}
+                            </option>
+                        </select></label
+                    ><label>Team / agency<input v-model="form.team" /></label>
+                </div>
+                <p
+                    v-for="(error, key) in form.errors"
+                    :key="key"
+                    class="flow-error"
+                >
+                    {{ error }}
+                </p>
+                <button
+                    class="flow-button primary"
+                    style="margin-top: 16px"
+                    :disabled="form.processing"
+                >
+                    Create account
+                </button>
+            </form>
+        </section>
+        <section class="flow-card">
+            <h2>Users</h2>
+            <div class="flow-scroll">
+                <table class="flow-table">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Email</th>
+                            <th>Role</th>
+                            <th>Team / agency</th>
+                            <th>Status</th>
+                            <th>Access</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="user in users" :key="user.id">
+                            <td>{{ user.name }}</td>
+                            <td>{{ user.email }}</td>
+                            <td>{{ roles[user.role] }}</td>
+                            <td>{{ user.team || '—' }}</td>
+                            <td>{{ user.active ? 'Active' : 'Disabled' }}</td>
+                            <td>
+                                <button
+                                    v-if="user.id !== page.props.auth.user.id"
+                                    class="flow-button"
+                                    @click="start(user)"
+                                >
+                                    Edit access</button
+                                ><span v-else class="flow-muted"
+                                    >Your account</span
+                                >
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+        <section v-if="editing" class="flow-card">
+            <h2>Edit account access</h2>
+            <form class="flow-body" @submit.prevent="save">
+                <div class="flow-form">
+                    <label
+                        >Role<select v-model="edit.role">
+                            <option
+                                v-for="(title, key) in roles"
+                                :key="key"
+                                :value="key"
+                            >
+                                {{ title }}
+                            </option>
+                        </select></label
+                    ><label>Team / agency<input v-model="edit.team" /></label
+                    ><label
+                        >Status<select v-model="edit.active">
+                            <option :value="true">Active</option>
+                            <option :value="false">Disabled</option>
+                        </select></label
+                    >
+                </div>
+                <p
+                    v-for="(error, key) in edit.errors"
+                    :key="key"
+                    class="flow-error"
+                >
+                    {{ error }}
+                </p>
+                <div style="margin-top: 16px; display: flex; gap: 8px">
+                    <button
+                        class="flow-button primary"
+                        :disabled="edit.processing"
+                    >
+                        Save access</button
+                    ><button
+                        type="button"
+                        class="flow-button"
+                        @click="editing = null"
+                    >
+                        Cancel
+                    </button>
+                </div>
+            </form>
+        </section>
+    </div>
+</template>
