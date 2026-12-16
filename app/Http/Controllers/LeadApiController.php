@@ -12,16 +12,17 @@ class LeadApiController extends Controller
     public function store(StoreApiLeadRequest $request): JsonResponse
     {
         $data = $request->validated();
+        $website = $data['website'] ?? null;
         $trip = new Trip;
         $trip->forceFill([
-            'name' => $data['full_name'], 'email' => $data['email'], 'phone' => $data['phone'], 'website' => $data['website'],
-            'language' => $data['language'], 'country' => $data['country'] ?? null, 'source' => $data['campaign_source'] ?? 'Organic Leads',
-            'interest' => $data['subject'] ?? null, 'destination' => $data['destinations'], 'arrival' => $data['from_date'], 'departure' => $data['to_date'],
-            'adults' => $data['adults'], 'children' => $data['children'] ?? 0, 'budget_label' => $data['budget'] ?? null,
+            'name' => $data['full_name'] ?? 'Unnamed lead', 'email' => $data['email'] ?? '', 'phone' => $data['phone'] ?? '', 'website' => $website,
+            'language' => $data['language'] ?? 'English', 'country' => $data['country'] ?? null, 'source' => $data['campaign_source'] ?? 'Organic Leads',
+            'interest' => $data['subject'] ?? null, 'destination' => $data['destinations'] ?? '', 'arrival' => $data['from_date'] ?? null, 'departure' => $data['to_date'] ?? null,
+            'requested_duration' => $data['duration'] ?? null, 'adults' => $data['adults'] ?? 1, 'children' => $data['children'] ?? 0, 'budget_label' => $data['budget'] ?? null,
             'budget_cents' => $this->cents($data['budget_amount'] ?? 0), 'price_cents' => $this->cents($data['value'] ?? 0),
             'notes' => $data['comments'] ?? null, 'source_created_at' => $data['created_at'] ?? null,
             'stage' => 'new', 'owner_id' => null, 'assigned_at' => null,
-            'history' => [['at' => now()->toIso8601String(), 'by' => 'Lead API', 'message' => 'Lead received from '.$data['website'].'. Waiting for assignment.']],
+            'history' => [['at' => now()->toIso8601String(), 'by' => 'Lead API', 'message' => $website ? 'Lead received from '.$website.'. Waiting for assignment.' : 'Lead received. Waiting for assignment.']],
         ]);
         if (isset($data['hotel_level'])) {
             $trip->hotel_level = $data['hotel_level'];

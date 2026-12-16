@@ -30,6 +30,7 @@ void createInertiaApp({
                 'Hotels',
                 'Accounting',
                 'FlowMap',
+                'WebsiteStudio',
             ].includes(name) ||
                 name === 'Dashboard' ||
                 name === 'Users' ||

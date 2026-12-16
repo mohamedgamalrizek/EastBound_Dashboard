@@ -23,6 +23,8 @@ const props = defineProps<{
     travelers: Traveler[];
     editable: boolean;
     canVerify: boolean;
+    canUpload: boolean;
+    canDownload: boolean;
 }>();
 const fields = (t: Traveler) => ({
     id: t.id,
@@ -195,7 +197,7 @@ function verify(id: string) {
                             <div class="sales-actions" style="margin-top: 4px">
                                 <a
                                     v-if="
-                                        traveler.id &&
+                                        canDownload && traveler.id &&
                                         travelers.find((t) => t.id === traveler.id)?.has_passport
                                     "
                                     :href="
@@ -209,7 +211,7 @@ function verify(id: string) {
                                         travelers.find((t) => t.id === traveler.id)?.passport_name
                                     }}</a
                                 ><span v-else class="flow-muted">Not uploaded</span
-                                ><label v-if="editable && traveler.id" class="flow-button"
+                                ><label v-if="canUpload && traveler.id" class="flow-button"
                                     >{{
                                         travelers.find((t) => t.id === traveler.id)?.has_passport
                                             ? "Replace"
@@ -221,7 +223,7 @@ function verify(id: string) {
                                         :disabled="operation.processing || form.isDirty"
                                         @change="upload($event, traveler.id)" /></label
                                 ><span
-                                    v-if="editable && (!traveler.id || form.isDirty)"
+                                    v-if="canUpload && (!traveler.id || form.isDirty)"
                                     class="flow-muted"
                                     >Save traveler details before uploading.</span
                                 >

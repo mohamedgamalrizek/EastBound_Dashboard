@@ -19,15 +19,15 @@ class SystemSettingController extends Controller
 {
     public function index(Request $request): Response
     {
-        abort_unless($request->user()->can('manageSettings') || $request->user()->workflowRole() === 'ceo', 403);
+        Gate::authorize('system.view');
         $settings = SystemSetting::current();
 
-        return Inertia::render('SystemSettings', ['mailSettings' => $settings->publicMailSettings(), 'leadApi' => ['enabled' => (bool) $settings->lead_api_key_hash, 'version' => $settings->lead_api_key_version, 'rotated_at' => $settings->lead_api_rotated_at?->toIso8601String(), 'endpoint' => route('api.v1.leads.store', [], false)], 'settings' => [...$settings->resolved(), 'version' => $settings->version, 'updated_at' => $settings->updated_at?->toIso8601String()], 'canEdit' => $request->user()->can('manageSettings')]);
+        return Inertia::render('SystemSettings', ['mailSettings' => $settings->publicMailSettings(), 'leadApi' => ['enabled' => (bool) $settings->lead_api_key_hash, 'version' => $settings->lead_api_key_version, 'rotated_at' => $settings->lead_api_rotated_at?->toIso8601String(), 'endpoint' => route('api.v1.leads.store', [], false)], 'settings' => [...$settings->resolved(), 'version' => $settings->version, 'updated_at' => $settings->updated_at?->toIso8601String()], 'canEdit' => $request->user()->can('system.update')]);
     }
 
     public function update(Request $request): RedirectResponse
     {
-        Gate::authorize('manageSettings');
+        Gate::authorize('system.update');
         $data = $request->validate([
             'system_name' => 'required|string|max:40', 'app_title' => 'required|string|max:100', 'tagline' => 'nullable|string|max:100',
             'company_name' => 'required|string|max:150', 'company_email' => 'nullable|email|max:150', 'company_phone' => 'nullable|string|max:50',
@@ -75,7 +75,12 @@ class SystemSettingController extends Controller
 
     public function leadApiKey(Request $request): JsonResponse
     {
-        Gate::authorize('manageSettings');
+        $ability = match ($request->input('action')) {
+            'generate' => 'system.integrations.rotate',
+            'revoke' => 'system.integrations.revoke',
+            default => 'system.integrations.reveal',
+        };
+        Gate::authorize($ability);
         $data = $request->validate(['action' => ['required', Rule::in(['generate', 'reveal', 'revoke'])], 'version' => 'required|integer|min:0']);
         $result = DB::transaction(function () use ($data, $request): array {
             $settings = SystemSetting::lockForUpdate()->findOrFail(1);

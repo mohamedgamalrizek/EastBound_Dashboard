@@ -1,606 +1,854 @@
 <script setup lang="ts">
-import { Head, Link, useForm } from '@inertiajs/vue3';
-import { computed, ref } from 'vue';
-import { store, update, destroy } from '@/routes/roles';
-import { index as usersIndex } from '@/routes/users';
 import FlowIcon from '@/components/FlowIcon.vue';
+import { destroy, store, update } from '@/routes/roles';
+import { Head, useForm, usePage } from '@inertiajs/vue3';
+import { computed, ref, watch } from 'vue';
+
+type Action = { key: string; label: string; read: boolean };
+type Row = { key: string; label: string; actions: Action[] };
 type Role = {
     id: number;
     key: string;
     name: string;
-    profile: string;
     description: string | null;
-    permissions: string[];
-    read_only: boolean;
+    profile: string;
+    grants: string[];
     system: boolean;
+    read_only: boolean;
     users_count: number;
     version: number;
+    canManage: boolean;
 };
+
 const props = defineProps<{
     roles: Role[];
-    profiles: Record<string, string>;
-    templates: Record<string, string[]>;
+    matrix: Record<string, Row[]>;
+    protectedPermissions: string[];
 }>();
-const query = ref(''),
-    permissionQuery = ref(''),
-    editing = ref<number | null>(null),
-    open = ref(false),
-    confirmSave = ref(false),
-    deleting = ref<Role | null>(null);
+const page = usePage();
+const permissions = computed(
+    () => (page.props.flow as { permissions: string[] }).permissions,
+);
+const can = (ability: string) => permissions.value.includes(ability);
+const selectedId = ref<number | null>(props.roles[0]?.id ?? null);
+const creating = ref(false);
+const roleQuery = ref('');
+const matrixQuery = ref('');
+const activeGroup = ref('');
+const selectedOnly = ref(false);
+const deleteDialog = ref<HTMLDialogElement | null>(null);
+const deleteForm = useForm({});
+const selected = computed(() =>
+    props.roles.find((role) => role.id === selectedId.value),
+);
+const knownActions = Object.values(props.matrix).flatMap((rows) =>
+    rows.flatMap((row) => row.actions),
+);
+const visibleRoles = computed(() => {
+    const search = roleQuery.value.trim().toLowerCase();
+    return props.roles.filter((role) =>
+        `${role.name} ${role.description || ''}`.toLowerCase().includes(search),
+    );
+});
+
 const form = useForm({
     name: '',
     description: '',
-    profile: 'rep',
-    permissions: [] as string[],
     read_only: false,
-    version: 1,
+    matrix_permissions: [] as string[],
+    version: undefined as number | undefined,
 });
-const deletion = useForm({});
-const groups: { name: string; items: Record<string, string> }[] = [
-    {
-        name: 'Sales & CRM',
-        items: {
-            editProgram: 'Edit trip programs & traveler details',
-            clientAccept: 'Record client acceptance',
-            editPlan: 'Edit payment plans',
-            upload: 'Upload payment proofs',
-            seePlan: 'View payment plans',
-            approve: 'Approve quotations',
-            assign: 'Assign leads',
-        },
-    },
-    {
-        name: 'Operations',
-        items: {
-            book: 'Book hotels & services',
-            editHotels: 'Manage hotel catalog',
-        },
-    },
-    {
-        name: 'Finance',
-        items: {
-            seeCost: 'View internal costs',
-            seeAcc: 'View accounting pages',
-            confirmPay: 'Confirm customer payments',
-            payVendor: 'Pay vendors',
-            close: 'Close completed trips',
-            editExp: 'Manage company expenses',
-            editVendors: 'Manage vendors',
-        },
-    },
-    {
-        name: 'B2B & Administration',
-        items: {
-            b2b: 'Manage B2B packages, bookings & partners',
-            editSources: 'Manage marketing sources',
-            manageUsers: 'Manage users, roles & permissions',
-            manageSettings: 'Manage system settings & branding',
-        },
-    },
-];
-const visible = computed(() =>
-    props.roles.filter((r) =>
-        [r.name, r.description, props.profiles[r.profile]]
-            .join(' ')
-            .toLowerCase()
-            .includes(query.value.toLowerCase()),
-    ),
+const editAllowed = computed(() =>
+    creating.value
+        ? can('roles.create')
+        : can('roles.update') && Boolean(selected.value?.canManage),
 );
-const available = computed(() => props.templates[form.profile] || []);
-const selected = computed(() =>
-    props.roles.find((r) => r.id === editing.value),
+const protectedKeys = computed(() =>
+    selected.value?.key === 'gm' ||
+    selected.value?.key === page.props.auth.user.role_key
+        ? new Set(
+              props.protectedPermissions.filter((key) =>
+                  selected.value?.grants.includes(key),
+              ),
+          )
+        : new Set<string>(),
 );
-const readPermissions = ['seeCost', 'seePlan', 'seeAcc'];
-function preset() {
-    form.permissions = [...available.value];
-    form.read_only = form.profile === 'ceo';
-    if (form.read_only)
-        form.permissions = form.permissions.filter((p) =>
-            readPermissions.includes(p),
-        );
+const readOnlyLocked = computed(
+    () => selected.value?.profile === 'ceo' || protectedKeys.value.size > 0,
+);
+const selectedKeys = computed(() => new Set(form.matrix_permissions));
+
+function resetEditor(role?: Role) {
+    form.defaults({
+        name: role?.name || '',
+        description: role?.description || '',
+        read_only: role?.read_only ?? false,
+        matrix_permissions: [...(role?.grants ?? [])],
+        version: role?.version,
+    });
+    form.resetAndClearErrors();
+    activeGroup.value = '';
+    matrixQuery.value = '';
+    selectedOnly.value = false;
 }
-function start(r?: Role, copy = false) {
-    form.clearErrors();
-    editing.value = r && !copy ? r.id : null;
-    form.name = r ? (copy ? r.name + ' — copy' : r.name) : '';
-    form.description = r?.description || '';
-    form.profile = r?.profile || 'rep';
-    form.permissions = [...(r?.permissions || props.templates.rep || [])];
-    form.read_only = r?.read_only || false;
-    form.version = r?.version || 1;
-    open.value = true;
-    confirmSave.value = false;
-    permissionQuery.value = '';
+watch(
+    selected,
+    (role) => {
+        if (!creating.value) resetEditor(role);
+    },
+    { immediate: true },
+);
+function pickRole(role: Role) {
+    creating.value = false;
+    selectedId.value = role.id;
+    resetEditor(role);
 }
-function readonlyChanged() {
-    if (form.read_only)
-        form.permissions = form.permissions.filter((p) =>
-            readPermissions.includes(p),
-        );
+function newRole() {
+    creating.value = true;
+    resetEditor();
 }
-function save() {
-    const options = {
+function readOnlyChanged() {
+    if (form.read_only) {
+        form.matrix_permissions = knownActions
+            .filter(
+                (action) => action.read && selectedKeys.value.has(action.key),
+            )
+            .map((action) => action.key);
+    }
+}
+function blocked(action: Action) {
+    return (
+        !editAllowed.value ||
+        (form.read_only && !action.read) ||
+        protectedKeys.value.has(action.key) ||
+        (!can(action.key) && page.props.auth.user.role_key !== 'gm') ||
+        (selected.value?.profile === 'b2b' &&
+            !/^(partner\.|account\.|dashboard\.view$|notifications\.)/.test(
+                action.key,
+            ))
+    );
+}
+function toggle(actions: Action[]) {
+    const available = actions.filter((action) => !blocked(action));
+    const keys = new Set(form.matrix_permissions);
+    const remove = available.every((action) => keys.has(action.key));
+    for (const action of available) {
+        if (remove) keys.delete(action.key);
+        else keys.add(action.key);
+    }
+    form.matrix_permissions = [...keys];
+}
+const columns = [
+    ['view', 'View'],
+    ['create', 'Create'],
+    ['update', 'Edit'],
+    ['delete', 'Delete'],
+] as const;
+function cell(row: Row, operation: string) {
+    return row.actions.find(
+        (action) => action.key === `${row.key}.${operation}`,
+    );
+}
+function otherActions(row: Row) {
+    return row.actions.filter(
+        (action) =>
+            !columns.some(
+                ([operation]) => action.key === `${row.key}.${operation}`,
+            ),
+    );
+}
+const groups = computed(() => {
+    const search = matrixQuery.value.trim().toLowerCase();
+    return Object.entries(props.matrix)
+        .filter(([group]) => !activeGroup.value || group === activeGroup.value)
+        .map(([group, rows]) => ({
+            group,
+            rows: rows.filter((row) => {
+                const text = [
+                    group,
+                    row.label,
+                    row.key,
+                    ...row.actions.map((action) => action.label),
+                ]
+                    .join(' ')
+                    .toLowerCase();
+                return (
+                    text.includes(search) &&
+                    (!selectedOnly.value ||
+                        row.actions.some((action) =>
+                            selectedKeys.value.has(action.key),
+                        ))
+                );
+            }),
+        }))
+        .filter(({ rows }) => rows.length);
+});
+function saveRole() {
+    if (!editAllowed.value) return;
+    if (creating.value) {
+        form.post(store.url(), {
+            preserveScroll: true,
+            onSuccess: () => {
+                const role = props.roles.find(
+                    (candidate) => candidate.name === form.name,
+                );
+                if (role) pickRole(role);
+            },
+        });
+    } else if (selected.value) {
+        form.put(update.url(selected.value.id), { preserveScroll: true });
+    }
+}
+function removeRole() {
+    if (!selected.value) return;
+    deleteForm.delete(destroy.url(selected.value.id), {
         preserveScroll: true,
         onSuccess: () => {
-            open.value = false;
-            confirmSave.value = false;
+            deleteDialog.value?.close();
+            const next = props.roles[0];
+            if (next) pickRole(next);
+            else newRole();
         },
-    };
-    if (editing.value) form.put(update.url(editing.value), options);
-    else form.post(store.url(), options);
+    });
 }
-function toggleGroup(items: Record<string, string>) {
-    const keys = Object.keys(items).filter(
-        (p) =>
-            available.value.includes(p) &&
-            (!form.read_only || readPermissions.includes(p)),
-    );
-    const all = keys.every((p) => form.permissions.includes(p));
-    form.permissions = all
-        ? form.permissions.filter((p) => !keys.includes(p))
-        : [...new Set([...form.permissions, ...keys])];
-}
-const summary = computed(() =>
-    form.profile === 'rep'
-        ? 'Assigned leads only. Other sales representatives’ files remain private.'
-        : form.profile === 'b2b'
-          ? 'Partner portal only. Each agency sees its own bookings and selling prices.'
-          : form.profile === 'reservation'
-            ? 'Operations workspace. Trip access is restricted to sales orders.'
-            : form.profile === 'gm' || form.profile === 'ceo'
-              ? 'Company-wide workspace across departments.'
-              : 'Department workspace: ' + props.profiles[form.profile],
-);
 </script>
+
 <template>
-    <div>
+    <div class="access-studio">
         <Head title="Roles & Permissions" />
-        <p class="flow-muted">Account &amp; Access / Roles &amp; Permissions</p>
-        <div class="sales-heading">
+        <header class="access-header">
             <div>
+                <p>Account &amp; Access</p>
                 <h1>Roles &amp; Permissions</h1>
-                <p class="flow-muted">
-                    Define who can do what. Changes apply to every user assigned
-                    to the role.
-                </p>
+                <span>Set who can open each page and perform each action.</span>
             </div>
-            <button class="flow-button primary" @click="start()">
-                + Create role
+            <button
+                v-if="can('roles.create')"
+                type="button"
+                class="flow-button primary"
+                @click="newRole"
+            >
+                <FlowIcon name="plus" :size="16" /> Create role
             </button>
-        </div>
-        <div class="access-tabs">
-            <Link :href="usersIndex()" class="flow-button">Users</Link
-            ><span class="flow-button primary">Roles &amp; Permissions</span>
-        </div>
-        <div class="role-metrics">
-            <article>
-                <small>Roles</small><strong>{{ roles.length }}</strong>
-            </article>
-            <article>
-                <small>Assigned users</small
-                ><strong>{{
-                    roles.reduce((n, r) => n + r.users_count, 0)
-                }}</strong>
-            </article>
-            <article>
-                <small>Custom roles</small
-                ><strong>{{ roles.filter((r) => !r.system).length }}</strong>
-            </article>
-            <article>
-                <small>View-only roles</small
-                ><strong>{{ roles.filter((r) => r.read_only).length }}</strong>
-            </article>
-        </div>
-        <div class="flow-card flow-body">
-            <input
-                v-model="query"
-                placeholder="Search roles, descriptions or workspaces…"
-                aria-label="Search roles"
-            />
-        </div>
-        <div class="role-grid">
-            <article
-                v-for="r in visible"
-                :key="r.id"
-                class="flow-card role-card"
-            >
-                <div class="role-title">
-                    <FlowIcon name="brief" />
-                    <h2>{{ r.name }}</h2>
-                    <span class="sales-badge">{{
-                        r.system ? 'System' : 'Custom'
-                    }}</span>
+        </header>
+
+        <div class="access-workspace">
+            <aside class="access-card roles-directory">
+                <div class="access-card-head">
+                    <div>
+                        <h2>Roles</h2>
+                        <p>
+                            {{ roles.length }} roles ·
+                            {{
+                                roles.reduce(
+                                    (total, role) => total + role.users_count,
+                                    0,
+                                )
+                            }}
+                            users
+                        </p>
+                    </div>
                 </div>
-                <p class="flow-muted">
-                    {{ r.description || profiles[r.profile] }}
-                </p>
-                <div class="role-tags">
-                    <span>{{ r.users_count }} users</span
-                    ><span>{{ r.permissions.length }} permissions</span
-                    ><span v-if="r.read_only">View only</span>
+                <div class="roles-search">
+                    <input
+                        v-model="roleQuery"
+                        type="search"
+                        placeholder="Search roles"
+                        aria-label="Search roles"
+                    />
                 </div>
-                <div class="role-actions">
-                    <button class="flow-button primary" @click="start(r)">
-                        Edit permissions</button
-                    ><button class="flow-button" @click="start(r, true)">
-                        Duplicate</button
-                    ><button
-                        v-if="!r.system"
-                        class="flow-button"
-                        :disabled="r.users_count > 0"
-                        :title="
-                            r.users_count
-                                ? 'Reassign users before deleting'
-                                : ''
-                        "
-                        @click="deleting = r"
+                <div class="roles-list">
+                    <button
+                        v-for="role in visibleRoles"
+                        :key="role.id"
+                        type="button"
+                        class="role-option"
+                        :aria-pressed="!creating && selectedId === role.id"
+                        @click="pickRole(role)"
                     >
-                        Delete
+                        <span
+                            ><b>{{ role.name }}</b
+                            ><small
+                                >{{ role.users_count }} users ·
+                                {{ role.grants.length }} permissions</small
+                            ></span
+                        >
+                        <small v-if="role.read_only" class="role-pill"
+                            >View only</small
+                        >
+                        <small v-else-if="role.system" class="role-pill"
+                            >System</small
+                        >
                     </button>
+                    <p v-if="!visibleRoles.length" class="access-empty">
+                        No matching roles.
+                    </p>
                 </div>
-            </article>
-        </div>
-        <p v-if="!visible.length" class="flow-empty">No matching roles.</p>
-        <div v-if="open" class="role-overlay" @click.self="open = false">
-            <section
-                class="flow-card role-editor"
-                role="dialog"
-                aria-modal="true"
-                aria-label="Role editor"
+            </aside>
+
+            <form
+                v-if="selected || creating"
+                class="access-card role-workspace"
+                @submit.prevent="saveRole"
             >
-                <h2>
-                    {{ editing ? 'Edit role' : 'Create role'
-                    }}<button class="flow-button" @click="open = false">
-                        Close
+                <header class="access-card-head">
+                    <div>
+                        <h2>{{ creating ? 'New role' : selected?.name }}</h2>
+                        <p>
+                            {{
+                                creating
+                                    ? 'Choose the permissions this role receives.'
+                                    : `${selected?.users_count} assigned users`
+                            }}
+                        </p>
+                    </div>
+                    <button
+                        v-if="
+                            selected &&
+                            !creating &&
+                            !selected.system &&
+                            selected.canManage &&
+                            !selected.users_count &&
+                            can('roles.delete')
+                        "
+                        type="button"
+                        class="flow-button danger"
+                        @click="
+                            deleteForm.clearErrors();
+                            deleteDialog?.showModal();
+                        "
+                    >
+                        Delete role
                     </button>
-                </h2>
-                <form class="flow-body" @submit.prevent="confirmSave = true">
-                    <div class="flow-form">
-                        <label
-                            >Role name<input
-                                v-model="form.name"
-                                required
-                                maxlength="100" /></label
-                        ><label
-                            >Workspace &amp; data scope<select
-                                v-model="form.profile"
-                                :disabled="!!editing"
-                                @change="preset"
-                            >
-                                <option
-                                    v-for="(label, key) in profiles"
-                                    :key="key"
-                                    :value="key"
-                                >
-                                    {{ label }}
-                                </option>
-                            </select></label
-                        >
-                    </div>
+                </header>
+
+                <section class="role-details" aria-label="Role details">
                     <label
-                        >Description<textarea
+                        >Role name
+                        <input
+                            v-model="form.name"
+                            required
+                            maxlength="100"
+                            :readonly="!editAllowed"
+                    /></label>
+                    <label
+                        >Description
+                        <input
                             v-model="form.description"
-                            rows="2"
                             maxlength="1000"
-                            placeholder="Who should use this role?"
-                        />
-                    </label>
-                    <div class="flow-info">
-                        {{ summary
-                        }}<small
-                            >Workspace controls the available screens and data
-                            scope. Use General Manager for a cross-department
-                            role, then select its permitted actions. To change
-                            an existing role’s workspace, duplicate it into a
-                            new role.</small
-                        >
-                    </div>
-                    <label class="check"
+                            placeholder="What this role is responsible for"
+                            :readonly="!editAllowed"
+                    /></label>
+                    <label class="access-check"
                         ><input
                             v-model="form.read_only"
                             type="checkbox"
-                            :disabled="
-                                form.profile === 'ceo' || selected?.key === 'gm'
-                            "
-                            @change="readonlyChanged"
-                        /><b>View only</b
-                        ><span class="flow-muted"
-                            >Block every data change, even through a direct
-                            request.</span
-                        ></label
-                    >
-                    <div class="permission-heading">
-                        <h3>
-                            Permissions
-                            <span>{{ form.permissions.length }} selected</span>
-                        </h3>
-                        <input
-                            v-model="permissionQuery"
-                            placeholder="Find a permission…"
+                            :disabled="!editAllowed || readOnlyLocked"
+                            @change="readOnlyChanged"
                         />
-                    </div>
-                    <section
-                        v-for="group in groups"
-                        :key="group.name"
-                        class="permission-group"
+                        View-only role</label
                     >
-                        <h3>
-                            {{ group.name
-                            }}<button
-                                type="button"
-                                class="flow-button"
-                                @click="toggleGroup(group.items)"
-                            >
-                                Select / clear group
-                            </button>
-                        </h3>
-                        <div class="permission-grid">
-                            <label
-                                v-for="(label, key) in group.items"
-                                v-show="
-                                    String(label)
-                                        .toLowerCase()
-                                        .includes(permissionQuery.toLowerCase())
-                                "
-                                :key="key"
-                                class="permission"
-                                :class="{
-                                    unavailable: !available.includes(key),
-                                }"
-                                ><input
-                                    v-model="form.permissions"
-                                    type="checkbox"
-                                    :value="key"
-                                    :disabled="
-                                        !available.includes(key) ||
-                                        (form.read_only &&
-                                            !readPermissions.includes(key))
-                                    "
-                                /><span
-                                    ><b>{{ label }}</b
-                                    ><small>{{
-                                        !available.includes(key)
-                                            ? 'Not available in this workspace'
-                                            : readPermissions.includes(key)
-                                              ? 'Read access'
-                                              : 'Allows data changes'
-                                    }}</small></span
-                                ></label
-                            >
-                        </div>
-                    </section>
-                    <div v-if="selected?.users_count" class="flow-info">
-                        Saving changes updates access for
-                        <b>{{ selected.users_count }} user(s)</b> assigned to
-                        this role.
-                    </div>
-                    <p
-                        v-for="(error, key) in form.errors"
-                        :key="key"
-                        class="flow-error"
-                    >
-                        {{ error }}
-                    </p>
-                    <div v-if="confirmSave" class="save-review">
-                        <b>Save these access changes?</b
-                        ><span
-                            >{{ form.name }} ·
-                            {{ form.permissions.length }} permissions ·
-                            {{
-                                form.read_only
-                                    ? 'view only'
-                                    : 'selected actions enabled'
-                            }}</span
-                        ><button
-                            type="button"
-                            class="flow-button primary"
-                            :disabled="form.processing"
-                            @click="save"
+                </section>
+
+                <section
+                    class="matrix-controls"
+                    aria-label="Permission filters"
+                >
+                    <div class="matrix-heading">
+                        <h3>Permission matrix</h3>
+                        <span
+                            >{{ form.matrix_permissions.length }} selected</span
                         >
-                            Confirm &amp; save</button
-                        ><button
+                    </div>
+                    <div class="matrix-filters">
+                        <input
+                            v-model="matrixQuery"
+                            type="search"
+                            placeholder="Search pages or actions"
+                            aria-label="Search pages or actions"
+                        />
+                        <select
+                            v-model="activeGroup"
+                            aria-label="Filter by area"
+                        >
+                            <option value="">All areas</option>
+                            <option v-for="(_, group) in matrix" :key="group">
+                                {{ group }}
+                            </option>
+                        </select>
+                        <label class="access-check"
+                            ><input v-model="selectedOnly" type="checkbox" />
+                            Selected only</label
+                        >
+                    </div>
+                </section>
+
+                <div
+                    v-for="{ group, rows } in groups"
+                    :key="group"
+                    class="matrix-group"
+                >
+                    <header class="matrix-group-head">
+                        <h3>{{ group }}</h3>
+                        <button
+                            v-if="editAllowed"
                             type="button"
                             class="flow-button"
-                            @click="confirmSave = false"
+                            @click="toggle(rows.flatMap((row) => row.actions))"
                         >
-                            Back to editing
+                            Toggle area
                         </button>
+                    </header>
+                    <div class="flow-scroll">
+                        <table class="matrix-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Page or feature</th>
+                                    <th
+                                        v-for="[, label] in columns"
+                                        :key="label"
+                                        scope="col"
+                                    >
+                                        {{ label }}
+                                    </th>
+                                    <th scope="col">Additional actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="row in rows" :key="row.key">
+                                    <th scope="row">
+                                        <b>{{ row.label }}</b>
+                                        <button
+                                            v-if="editAllowed"
+                                            type="button"
+                                            class="page-toggle"
+                                            :aria-label="
+                                                'Toggle all permissions for ' +
+                                                row.label
+                                            "
+                                            @click="toggle(row.actions)"
+                                        >
+                                            Toggle all
+                                        </button>
+                                    </th>
+                                    <td
+                                        v-for="[operation, label] in columns"
+                                        :key="operation"
+                                        class="matrix-cell"
+                                    >
+                                        <template v-if="cell(row, operation)">
+                                            <input
+                                                type="checkbox"
+                                                :aria-label="
+                                                    label + ' ' + row.label
+                                                "
+                                                :checked="
+                                                    selectedKeys.has(
+                                                        cell(row, operation)!
+                                                            .key,
+                                                    )
+                                                "
+                                                :disabled="
+                                                    blocked(
+                                                        cell(row, operation)!,
+                                                    )
+                                                "
+                                                @change="
+                                                    toggle([
+                                                        cell(row, operation)!,
+                                                    ])
+                                                "
+                                            />
+                                        </template>
+                                        <span
+                                            v-else
+                                            class="matrix-dash"
+                                            aria-label="Unavailable"
+                                            >—</span
+                                        >
+                                    </td>
+                                    <td>
+                                        <div class="matrix-extras">
+                                            <label
+                                                v-for="action in otherActions(
+                                                    row,
+                                                )"
+                                                :key="action.key"
+                                                class="access-check"
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    :checked="
+                                                        selectedKeys.has(
+                                                            action.key,
+                                                        )
+                                                    "
+                                                    :disabled="blocked(action)"
+                                                    @change="toggle([action])"
+                                                />
+                                                {{ action.label }}
+                                            </label>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <p v-if="!groups.length" class="access-empty">
+                    No matching permissions.
+                </p>
+                <ul v-if="form.hasErrors" class="access-errors" role="alert">
+                    <li v-for="(error, key) in form.errors" :key="key">
+                        {{ error }}
+                    </li>
+                </ul>
+                <footer class="role-footer">
+                    <div>
+                        <b>{{ form.matrix_permissions.length }} permissions</b
+                        ><small v-if="form.isDirty">Unsaved changes</small>
                     </div>
                     <button
-                        v-else
+                        v-if="editAllowed"
                         class="flow-button primary"
-                        :disabled="form.processing"
-                    >
-                        Review &amp; save
-                    </button>
-                </form>
-            </section>
-        </div>
-        <div v-if="deleting" class="role-overlay">
-            <section class="flow-card flow-body">
-                <h2>Delete {{ deleting.name }}?</h2>
-                <p>This custom role has no assigned users.</p>
-                <p
-                    v-for="(e, k) in deletion.errors"
-                    :key="k"
-                    class="flow-error"
-                >
-                    {{ e }}
-                </p>
-                <div class="role-actions">
-                    <button
-                        class="flow-button primary"
-                        :disabled="deletion.processing"
-                        @click="
-                            deletion.delete(destroy.url(deleting.id), {
-                                onSuccess: () => (deleting = null),
-                            })
+                        :disabled="
+                            form.processing ||
+                            !form.name.trim() ||
+                            (!creating && !form.isDirty)
                         "
                     >
-                        Delete role</button
-                    ><button class="flow-button" @click="deleting = null">
-                        Cancel
+                        {{
+                            form.processing
+                                ? 'Saving…'
+                                : creating
+                                  ? 'Create role'
+                                  : 'Save permissions'
+                        }}
                     </button>
-                </div>
+                </footer>
+            </form>
+            <section v-else class="access-card access-empty">
+                Select a role to review its permissions.
             </section>
         </div>
+
+        <dialog ref="deleteDialog" class="access-card access-dialog">
+            <h2>Delete {{ selected?.name }}?</h2>
+            <p>The role has no assigned users.</p>
+            <p v-if="deleteForm.errors.role" class="flow-error">
+                {{ deleteForm.errors.role }}
+            </p>
+            <div>
+                <button
+                    class="flow-button"
+                    type="button"
+                    @click="deleteDialog?.close()"
+                >
+                    Cancel
+                </button>
+                <button
+                    class="flow-button primary"
+                    type="button"
+                    :disabled="deleteForm.processing"
+                    @click="removeRole"
+                >
+                    Delete role
+                </button>
+            </div>
+        </dialog>
     </div>
 </template>
+
 <style scoped>
-.access-tabs,
-.role-actions,
-.role-tags {
+.access-studio {
+    --line: #e7eaf0;
+    --ink: #19243a;
+    --muted: #637189;
+    --accent: #9f1820;
+    max-width: 1560px;
+    margin-inline: auto;
+    color: var(--ink);
+}
+.access-header {
     display: flex;
-    gap: 8px;
+    gap: 16px;
+    justify-content: space-between;
+    align-items: end;
     flex-wrap: wrap;
-    margin: 12px 0;
+    margin: 6px 0 22px;
 }
-.role-metrics {
+.access-header p,
+.access-header span,
+.access-card-head p,
+.role-option small,
+.role-footer small {
+    color: var(--muted);
+    font-size: 12px;
+}
+.access-header h1 {
+    font-size: clamp(28px, 4vw, 39px);
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.04em;
+    margin: 4px 0;
+}
+.access-workspace {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: minmax(190px, 238px) minmax(0, 1fr);
     gap: 16px;
-    margin: 20px 0;
+    align-items: start;
 }
-.role-metrics article {
-    padding: 20px;
+.access-card {
+    border: 1px solid var(--line);
     background: white;
-    border: 1px solid #e8eaef;
     border-radius: 12px;
+    min-width: 0;
 }
-.role-metrics small {
-    color: #6b7280;
-}
-.role-metrics strong {
-    display: block;
-    font-size: 28px;
-}
-.role-grid {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px;
-}
-.role-card {
-    padding: 20px;
-}
-.role-title {
+.access-card-head {
+    padding: 15px 18px;
     display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+}
+.access-card-head h2,
+.access-dialog h2 {
+    font-size: 16px;
+    font-weight: 700;
+}
+.roles-search {
+    padding: 10px 10px 4px;
+}
+.roles-list {
+    padding: 5px;
+    max-height: 65vh;
+    overflow: auto;
+}
+.role-option {
+    padding: 10px 8px;
+    display: flex;
+    align-items: start;
+    justify-content: space-between;
+    gap: 5px;
+    width: 100%;
+    text-align: left;
+    border-radius: 8px;
+    border-left: 3px solid transparent;
+    overflow-wrap: anywhere;
+}
+.role-option:hover {
+    background: #f5f7fa;
+}
+.role-option[aria-pressed='true'] {
+    background: #fdf0f1;
+    border-left-color: var(--accent);
+    color: var(--accent);
+}
+.role-option b,
+.role-option span small,
+.role-footer small {
+    display: block;
+}
+.role-option b {
+    font-size: 12.5px;
+}
+.role-pill {
+    border-radius: 20px;
+    padding: 2px 6px;
+    background: #edf0f5;
+    white-space: nowrap;
+    font-size: 9px !important;
+}
+.role-details {
+    display: grid;
+    grid-template-columns: 1fr 1.5fr;
+    gap: 10px;
+    padding: 15px 18px;
+}
+.role-details label {
+    font-size: 12px;
+    font-weight: 600;
+}
+.role-details label:not(.access-check) {
+    display: grid;
+    gap: 4px;
+}
+.access-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    font-size: 12px;
+}
+.access-studio input[type='checkbox'] {
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+.access-studio input[type='checkbox']:disabled {
+    cursor: default;
+    opacity: 0.55;
+}
+.matrix-controls {
+    padding: 14px 18px;
+    border-block: 1px solid var(--line);
+    background: #f8fafc;
+}
+.matrix-heading,
+.matrix-filters,
+.matrix-group-head {
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
 }
-.role-title h2 {
-    padding: 0;
-    border: 0;
-    flex: 1;
-    font-size: 16px;
+.matrix-heading h3,
+.matrix-group h3 {
+    font-weight: 700;
 }
-.role-tags span {
-    background: #f4f5f7;
-    padding: 5px 9px;
-    border-radius: 6px;
+.matrix-heading span {
+    color: var(--muted);
+    font-size: 11px;
+}
+.matrix-filters {
+    margin-top: 8px;
+}
+.matrix-filters input[type='search'],
+.matrix-filters select {
+    width: auto;
+    flex: 1 1 150px;
+    min-width: 135px;
+}
+.matrix-group-head {
+    padding: 9px 18px;
+    justify-content: space-between;
+    background: #f8fafc;
+    border-bottom: 1px solid var(--line);
+}
+.matrix-group + .matrix-group {
+    border-top: 1px solid var(--line);
+}
+.matrix-group-head .flow-button {
+    min-height: 27px;
+    padding: 3px 9px;
+    font-size: 11px;
+}
+.matrix-table {
+    border-collapse: collapse;
+    width: 100%;
+    min-width: 565px;
+}
+.matrix-table th,
+.matrix-table td {
+    padding: 8px 7px;
+    vertical-align: middle;
+}
+.matrix-table thead th {
+    color: var(--muted);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+.matrix-table th:first-child {
+    text-align: left;
+    min-width: 134px;
+    padding-left: 18px;
+}
+.matrix-table th:last-child {
+    text-align: left;
+}
+.matrix-table th[scope='row'] {
     font-size: 12px;
 }
-.role-overlay {
-    position: fixed;
-    inset: 0;
-    background: #11182799;
-    z-index: 90;
-    display: grid;
-    place-items: center;
-    padding: 24px;
+.matrix-table tr + tr,
+.matrix-table tbody {
+    border-top: 1px solid #f0f2f6;
 }
-.role-editor {
-    width: min(1000px, 100%);
-    max-height: 92vh;
-    overflow: auto;
+.matrix-table tbody tr:hover {
+    background: #fbfcff;
 }
-.role-editor > h2,
-.permission-group h3,
-.permission-heading {
+.matrix-cell {
+    text-align: center;
+    width: 54px;
+}
+.matrix-dash {
+    color: #a5adba;
+}
+.matrix-extras {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 9px;
+}
+.matrix-extras label {
+    font-size: 10.5px;
+}
+.page-toggle {
+    display: block;
+    color: var(--accent);
+    font-weight: 500;
+    font-size: 10px;
+    margin-top: 2px;
+}
+.role-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 12px;
+    padding: 12px 18px;
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 12px 12px;
+    background: #fff;
+    box-shadow: 0 -5px 12px #19243a09;
 }
-.role-editor .flow-info {
-    margin: 16px 0;
+.role-footer b {
+    font-size: 12px;
 }
-.flow-info small {
-    display: block;
-    margin-top: 8px;
+.access-empty,
+.access-errors {
+    padding: 15px 18px;
+    color: var(--muted);
 }
-.check {
+.access-errors {
+    color: #a11821;
+    background: #fff1f2;
+}
+.access-dialog {
+    margin: auto;
+    width: min(440px, calc(100% - 26px));
+    padding: 20px;
+}
+.access-dialog::backdrop {
+    background: #13172680;
+}
+.access-dialog p {
+    margin: 8px 0;
+}
+.access-dialog > div {
     display: flex;
-    gap: 10px;
-    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 14px;
 }
-.check input,
-.permission input {
-    width: auto;
+.danger {
+    color: #991b1b;
 }
-.permission-heading {
-    margin: 24px 0 12px;
-}
-.permission-heading input {
-    max-width: 280px;
-}
-.permission-group {
-    border: 1px solid #e5e7eb;
-    border-radius: 10px;
-    padding: 16px;
-    margin: 12px 0;
-}
-.permission-group h3 {
-    font-weight: 600;
-    margin-bottom: 12px;
-}
-.permission-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-}
-.permission {
-    display: flex;
-    gap: 10px;
-    padding: 10px;
-    border-radius: 8px;
-    background: #fafafa;
-    align-items: center;
-}
-.permission b {
-    font-size: 13px;
-    font-weight: 500;
-}
-.permission small {
-    display: block;
-    color: #6b7280;
-    font-size: 11px;
-}
-.unavailable {
-    opacity: 0.45;
-}
-.save-review {
-    background: #fff7ed;
-    padding: 16px;
-    display: flex;
-    gap: 12px;
-    flex-wrap: wrap;
-    align-items: center;
-}
-@media (max-width: 1000px) {
-    .role-grid {
-        grid-template-columns: 1fr 1fr;
+@media (max-width: 820px) {
+    .access-workspace {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .roles-list {
+        max-height: 190px;
     }
 }
-@media (max-width: 650px) {
-    .role-grid,
-    .permission-grid {
+@media (max-width: 520px) {
+    .role-details {
         grid-template-columns: 1fr;
-    }
-    .role-metrics {
-        grid-template-columns: 1fr 1fr;
-    }
-    .role-overlay {
-        padding: 8px;
     }
 }
 </style>

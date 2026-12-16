@@ -14,6 +14,10 @@ return [
     |
     */
 
+    'website' => [
+        'app_key' => env('WEBSITE_API_KEY'),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

@@ -17,7 +17,7 @@ class MailSettingController extends Controller
 {
     public function update(Request $request): JsonResponse
     {
-        Gate::authorize('manageSettings');
+        Gate::authorize('system.mail.update');
         $data = $request->validate([
             'enabled' => 'required|boolean',
             'host' => ['nullable', 'required_if:enabled,true', 'string', 'max:253', 'regex:/\A[a-zA-Z0-9.-]+\z/'],
@@ -48,7 +48,7 @@ class MailSettingController extends Controller
 
     public function test(Request $request): JsonResponse
     {
-        Gate::authorize('manageSettings');
+        Gate::authorize('system.mail.test');
         $data = $request->validate(['recipient' => 'required|email:rfc|max:255', 'version' => 'required|integer|min:0']);
         $settings = SystemSetting::current();
         $this->checkVersion($settings, $data['version']);

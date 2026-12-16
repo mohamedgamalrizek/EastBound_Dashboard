@@ -4,12 +4,14 @@ import { computed, ref } from 'vue';
 import { dashboard, logout, flow as flowMap } from '@/routes';
 import { index } from '@/routes/users';
 import { index as systemSettingsIndex } from '@/routes/system-settings';
+import { index as websiteStudioIndex } from '@/routes/website-studio';
 import { index as rolesIndex } from '@/routes/roles';
 import { index as salesIndex } from '@/routes/trips';
 const views: Record<string, string> = {
     'Reservations Queue': 'reservations',
     'Confirmed Trips': 'confirmed',
     Leads: 'leads',
+    'Lost Leads': 'lost',
     'Assign Leads': 'assign',
     Customers: 'customers',
     Quotations: 'quotations',
@@ -35,6 +37,7 @@ import FlowIcon from '@/components/FlowIcon.vue';
 const icons: Record<string, string> = {
     'Assign Leads': 'target',
     Leads: 'target',
+    'Lost Leads': 'target',
     Customers: 'check',
     Quotations: 'file',
     'Pending Approval': 'check',
@@ -94,25 +97,26 @@ const groups = [
     {
         title: 'CRM & Leads',
         items: [
-            ['Assign Leads', 'manager,gm'],
-            ['Leads', 'rep,manager,gm'],
-            ['Customers', 'rep,manager,accounting,gm'],
+            ['Assign Leads', 'trips.assign.view'],
+            ['Leads', 'trips.leads.view'],
+            ['Lost Leads', 'trips.lost.view'],
+            ['Customers', 'trips.customers.view'],
         ],
     },
     {
         title: 'Sales',
         items: [
-            ['Quotations', 'rep,manager,gm'],
-            ['Pending Approval', 'manager,gm'],
-            ['Sales Orders', 'rep,manager,accounting,reservation,gm'],
+            ['Quotations', 'trips.quotations.view'],
+            ['Pending Approval', 'trips.approvals.view'],
+            ['Sales Orders', 'trips.orders.view'],
         ],
     },
     {
         title: 'Operations & Trips',
         items: [
-            ['Reservations Queue', 'reservation,gm'],
-            ['Confirmed Trips', 'rep,manager,accounting,reservation,gm'],
-            ['Hotels', 'rep,manager,accounting,reservation,gm'],
+            ['Reservations Queue', 'trips.reservations.view'],
+            ['Confirmed Trips', 'trips.confirmed.view'],
+            ['Hotels', 'hotels.view'],
         ],
     },
     {
@@ -120,7 +124,7 @@ const groups = [
         items: [
             ['B2B Overview', 'b2bmanager,gm'],
             ['B2B Bookings', 'b2bsales,b2bmanager,gm'],
-            ['B2B Reservation check', 'reservation,gm'],
+            ['B2B Reservation check', 'b2b.reservation.view'],
             ['B2B Packages', 'b2bsales,b2bmanager,gm'],
             ['B2B Partners', 'b2bsales,b2bmanager,gm'],
             ['Packages', 'b2b'],
@@ -130,32 +134,26 @@ const groups = [
     {
         title: 'Accounting',
         items: [
-            ['B2B Collections', 'accounting,gm'],
-            ['Customer Invoices', 'accounting,gm'],
-            ['Customer Payments', 'accounting,gm'],
-            ['Receivables', 'accounting,gm'],
-            ['Vendors', 'accounting,reservation,gm'],
-            ['Vendor Bills', 'accounting,gm'],
-            ['Payables', 'accounting,gm'],
-            ['Company Expenses', 'accounting,gm'],
-            ['Financial Report', 'accounting,gm'],
+            ['B2B Collections', 'b2b.collections.view'],
+            ['Customer Invoices', 'accounting.invoices.view'],
+            ['Customer Payments', 'trips.payments.view'],
+            ['Receivables', 'accounting.receivables.view'],
+            ['Vendors', 'accounting.vendors.view'],
+            ['Vendor Bills', 'accounting.bills.view'],
+            ['Payables', 'accounting.payables.view'],
+            ['Company Expenses', 'accounting.expenses.view'],
+            ['Financial Report', 'accounting.report.view'],
         ],
     },
 ];
-const menu = computed(() =>
-    groups
-        .map((g) => ({
-            ...g,
-            items: g.items.filter((i) =>
-                i[1]
-                    .split(',')
-                    .includes(
-                        user.value.role === 'ceo' ? 'gm' : user.value.role,
-                    ),
-            ),
-        }))
-        .filter((g) => g.items.length),
-);
+const can = (permission: string) => flow.value.permissions.includes(permission);
+const menu = computed(() => groups
+    .map((group) => ({
+        ...group,
+        items: group.items.filter(([, permission]) => can(permission)
+            && (permission.startsWith('partner.') ? user.value.role === 'b2b' : user.value.role !== 'b2b')),
+    }))
+    .filter((group) => group.items.length));
 </script>
 <template>
     <div class="flow-shell">
@@ -181,14 +179,16 @@ const menu = computed(() =>
                     ><small>{{ page.props.system.tagline }}</small>
                 </div>
             </div>
-            <div class="flow-section">Dashboard</div>
+            <div v-if="can('dashboard.view') || can('notifications.view') || can('insights.profile.view') || can('insights.requests.view')" class="flow-section">Dashboard</div>
             <Link
+                v-if="can('notifications.view')"
                 :href="notificationsIndex()"
                 class="flow-nav"
                 :class="{ selected: page.component === 'Notifications' }"
                 ><FlowIcon name="bell" />Notifications</Link
             >
             <Link
+                v-if="can('dashboard.view')"
                 :href="dashboard()"
                 class="flow-nav"
                 :class="{ selected: page.component === 'Dashboard' }"
@@ -204,7 +204,7 @@ const menu = computed(() =>
                 }}</Link
             >
             <Link
-                v-if="['rep', 'b2bsales'].includes(user.role)"
+                v-if="can('insights.profile.view')"
                 :href="insightsIndex({ query: { view: 'profile' } })"
                 class="flow-nav"
                 :class="{
@@ -215,7 +215,7 @@ const menu = computed(() =>
                 ><FlowIcon name="target" />My Profile</Link
             >
             <Link
-                v-if="['gm', 'ceo'].includes(user.role)"
+                v-if="can('insights.requests.view')"
                 :href="insightsIndex({ query: { view: 'requests' } })"
                 class="flow-nav"
                 :class="{
@@ -225,10 +225,10 @@ const menu = computed(() =>
                 }"
                 ><FlowIcon name="clip" />All Requests</Link
             >
-            <template v-if="['manager', 'gm', 'ceo'].includes(user.role)"
+            <template v-if="can('insights.company.view') || can('insights.sales.view')"
                 ><div class="flow-section">Analytics</div>
                 <Link
-                    v-if="['gm', 'ceo'].includes(user.role)"
+                    v-if="can('insights.company.view')"
                     :href="insightsIndex({ query: { view: 'company' } })"
                     class="flow-nav"
                     :class="{
@@ -238,6 +238,7 @@ const menu = computed(() =>
                     }"
                     ><FlowIcon name="grid" />Company Analytics</Link
                 ><Link
+                    v-if="can('insights.sales.view')"
                     :href="insightsIndex({ query: { view: 'sales' } })"
                     class="flow-nav"
                     :class="{
@@ -314,7 +315,7 @@ const menu = computed(() =>
                     >
                 </template>
             </template>
-            <template v-if="user.role !== 'b2b'"
+            <template v-if="can('flow.view')"
                 ><div class="flow-section">Help</div>
                 <Link
                     :href="flowMap()"
@@ -323,14 +324,16 @@ const menu = computed(() =>
                     ><FlowIcon name="share" />Flow &amp; Access Map</Link
                 ></template
             >
-            <template v-if="flow.permissions.includes('manageUsers')"
+            <template v-if="can('users.view') || can('roles.view')"
                 ><div class="flow-section">Account &amp; Access</div>
                 <Link
+                    v-if="can('users.view')"
                     :href="index()"
                     class="flow-nav"
                     :class="{ selected: page.component === 'Users' }"
                     ><FlowIcon name="lock" />Users</Link
                 ><Link
+                    v-if="can('roles.view')"
                     :href="rolesIndex()"
                     class="flow-nav"
                     :class="{ selected: page.component === 'Roles' }"
@@ -338,12 +341,17 @@ const menu = computed(() =>
                 ></template
             >
             <template
-                v-if="
-                    flow.permissions.includes('manageSettings') ||
-                    user.role === 'ceo'
-                "
+                v-if="can('website.view') || can('system.view')"
                 ><div class="flow-section">Settings</div>
                 <Link
+                    v-if="can('website.view')"
+                    :href="websiteStudioIndex()"
+                    class="flow-nav"
+                    :class="{ selected: page.component === 'WebsiteStudio' }"
+                    ><FlowIcon name="map" />Website Studio</Link
+                >
+                <Link
+                    v-if="can('system.view')"
                     :href="systemSettingsIndex()"
                     class="flow-nav"
                     :class="{ selected: page.component === 'SystemSettings' }"
@@ -360,7 +368,7 @@ const menu = computed(() =>
                 >
                     <FlowIcon name="menu" /></button
                 ><span class="flow-top-spacer"></span>
-                <NotificationBell />
+                <NotificationBell v-if="can('notifications.view')" />
                 <div class="flow-avatar">
                     {{ user.name.slice(0, 2).toUpperCase() }}
                 </div>

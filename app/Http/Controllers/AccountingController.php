@@ -24,12 +24,8 @@ class AccountingController extends Controller
     {
         $view = $request->string('view', 'invoices')->toString();
         abort_unless(in_array($view, ['invoices', 'receivables', 'vendors', 'bills', 'payables', 'expenses', 'report'], true), 404);
-        if ($view === 'vendors') {
-            abort_unless(in_array($request->user()->workflowRole(), ['accounting', 'reservation', 'gm', 'ceo'], true), 403);
-        } else {
-            Gate::authorize('seeAcc');
-        }
-        $financial = $request->user()->can('seeAcc');
+        Gate::authorize('accounting.'.$view.'.view');
+        $financial = $view !== 'vendors' || $request->user()->can('accounting.vendors.view_financial');
         $extras = $financial ? CompanyExpense::whereNotNull('trip_id')->get(['id', 'trip_id', 'date', 'description', 'vendor', 'amount_cents', 'receipt_name'])->groupBy('trip_id') : collect();
         $trips = $financial ? Trip::with('owner:id,name')->whereNotNull('order_code')->get()->map(function (Trip $trip) use ($extras): array {
             $data = $trip->only(['id', 'name', 'email', 'phone', 'country', 'website', 'destination', 'arrival', 'departure', 'adults', 'children', 'stage', 'price_cents', 'order_code', 'invoice_code', 'customer_code', 'program']);
@@ -53,7 +49,7 @@ class AccountingController extends Controller
 
     public function vendor(Request $request): RedirectResponse
     {
-        Gate::authorize('editVendors');
+        Gate::authorize($request->filled('id') ? 'accounting.vendors.update' : 'accounting.vendors.create');
         $vendor = $request->filled('id') ? Vendor::findOrFail($request->integer('id')) : new Vendor;
         $data = $request->validate(['name' => ['required', 'string', 'max:255', Rule::unique('vendors')->ignore($vendor)], 'type' => ['required', Rule::in(['Hotel', 'B2B Agency', 'Transport', 'Activity', 'Guide', 'Other'])], 'country' => 'nullable|string|max:100', 'contact' => 'nullable|string|max:255']);
         if ($vendor->exists) {
@@ -67,7 +63,7 @@ class AccountingController extends Controller
 
     public function transaction(Request $request, Vendor $vendor): RedirectResponse
     {
-        Gate::authorize('payVendor');
+        Gate::authorize('accounting.vendors.create_transaction');
         $data = $request->validate(['type' => ['required', Rule::in(['Advance paid to vendor', 'Refund due from vendor', 'Refund received from vendor'])], 'amount_cents' => 'required|integer|min:1|max:100000000000', 'date' => 'required|date_format:Y-m-d|before_or_equal:today', 'note' => 'nullable|string|max:2000']);
         (new VendorTransaction)->forceFill([...$data, 'vendor_id' => $vendor->id, 'user_id' => $request->user()->id])->save();
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Vendor transaction recorded.']);
@@ -77,7 +73,7 @@ class AccountingController extends Controller
 
     public function expense(Request $request): RedirectResponse
     {
-        Gate::authorize('editExp');
+        Gate::authorize('accounting.expenses.create');
         $data = $request->validate(['trip_id' => 'nullable|integer|exists:trips,id', 'vendor' => 'nullable|string|max:255', 'date' => 'required|date_format:Y-m-d|before_or_equal:today', 'category' => ['required', Rule::in(['Salaries', 'Office rent', 'Office purchases', 'Marketing', 'Utilities & internet', 'Government & licenses', 'Other', 'Trip extra'])], 'description' => 'required|string|max:255', 'amount_cents' => 'required|integer|min:1|max:100000000000', 'receipt' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240']);
         unset($data['receipt']);
         $path = null;
@@ -114,7 +110,7 @@ class AccountingController extends Controller
 
     public function destroyExpense(CompanyExpense $expense): RedirectResponse
     {
-        Gate::authorize('editExp');
+        Gate::authorize('accounting.expenses.delete');
         abort_if($expense->trip_id, 403);
         $path = $expense->receipt_path;
         $expense->delete();
@@ -128,7 +124,7 @@ class AccountingController extends Controller
 
     public function receipt(CompanyExpense $expense): StreamedResponse
     {
-        Gate::authorize('seeAcc');
+        Gate::authorize('accounting.expenses.download_receipt');
         abort_unless($expense->receipt_path && Storage::disk('local')->exists($expense->receipt_path), 404);
 
         return Storage::disk('local')->download($expense->receipt_path, $expense->receipt_name);

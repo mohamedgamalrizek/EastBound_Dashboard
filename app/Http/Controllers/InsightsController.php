@@ -21,8 +21,8 @@ class InsightsController extends Controller
     public function index(Request $request): Response
     {
         $view = $request->string('view', 'company')->toString();
-        $roles = ['company' => ['gm', 'ceo'], 'sales' => ['manager', 'gm', 'ceo'], 'requests' => ['gm', 'ceo'], 'profile' => ['rep', 'b2bsales', 'manager', 'gm', 'ceo']];
-        abort_unless(isset($roles[$view]) && in_array($request->user()->workflowRole(), $roles[$view], true), 403);
+        abort_unless(in_array($view, ['company', 'sales', 'requests', 'profile'], true), 403);
+        Gate::authorize('insights.'.$view.'.view');
         $extras = CompanyExpense::whereNotNull('trip_id')->selectRaw('trip_id, sum(amount_cents) as total')->groupBy('trip_id')->pluck('total', 'trip_id');
         $trips = Trip::with('owner:id,name,team')->get()->map(function (Trip $trip) use ($extras): array {
             $history = collect($trip->history ?? []);
@@ -60,7 +60,7 @@ class InsightsController extends Controller
 
     public function website(Request $request): RedirectResponse
     {
-        Gate::authorize('editSources');
+        Gate::authorize('insights.company.create_source');
         $data = $request->validate(['name' => 'required|string|max:255|unique:websites,name']);
         $website = new Website;
         $website->forceFill($data)->save();

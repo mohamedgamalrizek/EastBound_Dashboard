@@ -9,6 +9,7 @@ const stages: Record<string, { label: string; color: string }> = {
     accepted: { label: "Awaiting Down Payment", color: "amber" },
     sales_order: { label: "Sales Order", color: "green" },
     booked: { label: "Reserved", color: "teal" },
+    lost: { label: "Lost", color: "red" },
     completed: { label: "Confirmed Trip", color: "won" },
 };
 </script>

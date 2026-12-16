@@ -64,6 +64,7 @@ it('lets reservation manage the hotel catalog while sales can only read it', fun
     expect($hotel->fresh()->room_categories)->toBe(['Standard', 'Suite']);
     $this->post(route('hotels.category', $hotel), ['category' => 'Suite'])->assertRedirect();
     expect($hotel->fresh()->room_categories)->toBe(['Standard', 'Suite']);
+    Vendor::factory()->create(['name' => 'New hotel', 'type' => 'Hotel']);
     $this->post(route('hotels.store'), ['name' => 'New hotel', 'city' => 'Luxor', 'country' => 'Egypt', 'category' => '5 Stars', 'room_categories' => ['Nile View'], 'supplements' => [['name' => 'Gala', 'year' => 2027]]])->assertSessionHasNoErrors()->assertRedirect();
     $this->assertDatabaseHas('hotels', ['name' => 'New hotel', 'city' => 'Luxor']);
 });

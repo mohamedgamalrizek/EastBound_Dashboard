@@ -30,15 +30,8 @@ class B2bController extends Controller
         abort_unless(in_array($view, ['packages', 'bookings', 'partners', 'collections', 'overview', 'reservation'], true), 404);
         if ($partner) {
             abort_unless(in_array($view, ['packages', 'bookings'], true), 403);
-        } elseif ($view === 'reservation') {
-            abort_unless(in_array($request->user()->workflowRole(), ['reservation', 'gm', 'ceo'], true), 403);
-        } elseif ($view === 'overview') {
-            abort_unless(in_array($request->user()->workflowRole(), ['b2bmanager', 'gm', 'ceo'], true), 403);
-        } elseif ($view === 'collections') {
-            Gate::authorize('seeAcc');
-        } elseif ($request->user()->workflowRole() !== 'ceo') {
-            Gate::authorize('b2b');
         }
+        Gate::authorize(($partner ? 'partner.' : 'b2b.').$view.'.view');
         $packages = TravelPackage::query();
         if ($partner) {
             $packages->where('active', true)->select(['id', 'title', 'language', 'destination', 'days', 'nights', 'adult_cents', 'child_cents', 'highlights', 'program', 'included', 'active', 'rates', 'supplements', 'free_under', 'child_max']);
@@ -64,7 +57,7 @@ class B2bController extends Controller
         });
 
         return Inertia::render(in_array($view, ['overview', 'reservation'], true) ? 'B2bWork' : 'B2b', [
-            'salesPeople' => in_array($request->user()->workflowRole(), ['b2bmanager', 'gm', 'ceo'], true) ? User::whereIn('role', AccessRole::keysFor(['b2bsales', 'b2bmanager']))->where('active', true)->get(['id', 'name']) : [], 'view' => $view, 'partner' => $partner, 'selectedBooking' => $request->integer('booking') ?: null, 'selectedInvoice' => $request->integer('invoice') ?: null, 'credentials' => $view === 'partners' ? $request->session()->pull('partner_credentials') : null, 'packages' => $view === 'packages' ? $packages->orderBy('title')->get()->map(function (TravelPackage $package) use ($partner, $rows): array {
+            'salesPeople' => $request->user()->can('b2b.overview.assign') ? User::whereIn('role', AccessRole::keysFor(['b2bsales', 'b2bmanager']))->where('active', true)->get(['id', 'name']) : [], 'view' => $view, 'partner' => $partner, 'selectedBooking' => $request->integer('booking') ?: null, 'selectedInvoice' => $request->integer('invoice') ?: null, 'credentials' => $view === 'partners' ? $request->session()->pull('partner_credentials') : null, 'packages' => $view === 'packages' ? $packages->orderBy('title')->get()->map(function (TravelPackage $package) use ($partner, $rows): array {
                 $row = $package->toArray();
                 if ($partner) {
                     $row['rates'] = collect($package->rates ?? [])->map(fn (array $r): array => Arr::except($r, ['adult_cost_cents', 'child_cost_cents', 'single_cost_cents']))->all();
@@ -82,7 +75,7 @@ class B2bController extends Controller
 
     public function package(Request $request): RedirectResponse
     {
-        Gate::authorize('b2b');
+        Gate::authorize($request->filled('id') ? 'b2b.packages.update' : 'b2b.packages.create');
         $data = $request->validate([
             'id' => 'nullable|integer|exists:travel_packages,id', 'title' => 'required|string|max:255',
             'language' => ['required', Rule::in(['English', 'Spanish', 'Italian', 'French'])], 'destination' => 'required|string|max:255',
@@ -114,6 +107,7 @@ class B2bController extends Controller
 
     public function book(Request $request, TravelPackage $package): RedirectResponse
     {
+        Gate::authorize('partner.packages.book');
         abort_unless($request->user()->workflowRole() === 'b2b', 403);
         $data = $request->validate(['singles' => 'sometimes|required|integer|min:0|lte:adults', 'child_ages' => 'sometimes|array|max:1000', 'child_ages.*' => 'required|integer|min:0|max:17', 'supplement_ids' => 'sometimes|array|max:50', 'supplement_ids.*' => 'required|integer|min:0', 'check_in' => 'required|date_format:Y-m-d|after_or_equal:'.now()->addDays(SystemSetting::current()->resolved()['booking_notice_days'])->toDateString(), 'adults' => 'required|integer|min:1|max:1000', 'children' => 'required|integer|min:0|max:1000', 'nationality' => 'required|string|max:100', 'notes' => 'nullable|string|max:5000']);
         DB::transaction(function () use ($request, $package, $data): void {
@@ -193,7 +187,9 @@ class B2bController extends Controller
 
     public function travelerCopy(Request $request, PartnerBooking $booking, int $index): BinaryFileResponse
     {
-        abort_unless(in_array($request->user()->workflowRole(), ['gm', 'ceo', 'b2bsales', 'b2bmanager', 'reservation', 'accounting'], true) || ($request->user()->workflowRole() === 'b2b' && $booking->user_id === $request->user()->id), 403);
+        $partner = $request->user()->workflowRole() === 'b2b';
+        Gate::authorize($partner ? 'partner.bookings.download_traveler' : 'b2b.bookings.download_traveler');
+        abort_if($partner && $booking->user_id !== $request->user()->id, 403);
         $traveler = $booking->travelers[$index] ?? null;
         abort_unless($traveler && ! empty($traveler['copy_path']), 404);
 
@@ -209,6 +205,7 @@ class B2bController extends Controller
 
     public function tailorMade(Request $request): RedirectResponse
     {
+        Gate::authorize('partner.packages.create_request');
         abort_unless($request->user()->workflowRole() === 'b2b', 403);
         $data = $request->validate([
             'check_in' => 'required|date_format:Y-m-d|after_or_equal:'.now()->addDays(SystemSetting::current()->resolved()['booking_notice_days'])->toDateString(),
@@ -237,15 +234,16 @@ class B2bController extends Controller
     public function decision(Request $request, PartnerBooking $booking): RedirectResponse
     {
         $action = $request->validate(['action' => ['required', Rule::in(['approve', 'reject', 'confirm', 'unavailable', 'assign'])]])['action'];
-        if (in_array($action, ['confirm', 'unavailable'], true)) {
-            Gate::authorize('book');
-        } else {
-            Gate::authorize('b2b');
-        }
+        Gate::authorize(match ($action) {
+            'assign' => 'b2b.overview.assign',
+            'confirm' => 'b2b.reservation.confirm',
+            'unavailable' => 'b2b.reservation.reject',
+            default => 'b2b.bookings.'.$action,
+        });
         DB::transaction(function () use ($request, $booking, $action): void {
             $booking = PartnerBooking::lockForUpdate()->findOrFail($booking->id);
             if ($action === 'assign') {
-                abort_unless(in_array($request->user()->workflowRole(), ['b2bmanager', 'gm'], true) && in_array($booking->status, ['Pending', 'Reservation'], true), 403);
+                abort_unless(in_array($booking->status, ['Pending', 'Reservation'], true), 403);
                 $owner = $request->validate(['owner_id' => ['required', Rule::exists('users', 'id')->whereIn('role', AccessRole::keysFor(['b2bsales', 'b2bmanager']))->where('active', true)]]);
                 $booking->owner_id = $owner['owner_id'];
             } elseif (in_array($action, ['confirm', 'unavailable'], true)) {
@@ -298,7 +296,7 @@ class B2bController extends Controller
 
     public function partner(Request $request): RedirectResponse
     {
-        Gate::authorize('b2b');
+        Gate::authorize($request->filled('id') ? 'b2b.partners.update' : 'b2b.partners.create');
         $existing = $request->filled('id') ? User::findOrFail($request->integer('id')) : null;
         abort_if($existing && $existing->workflowRole() !== 'b2b', 403);
         $data = $request->validate(['id' => 'nullable|integer|exists:users,id', 'name' => 'required|string|max:255', 'email' => ['required', 'email', 'lowercase', 'max:255', Rule::unique('users')->ignore($existing)], 'payment_terms' => ['sometimes', Rule::in(['Cash', 'Credit'])], 'credit_limit_cents' => 'sometimes|required|integer|min:0|max:100000000000', 'team' => 'nullable|string|max:255', 'active' => 'required|boolean', 'username' => ['nullable', 'string', 'lowercase', 'regex:/^[a-z0-9_-]+$/', 'max:50', Rule::unique('users')->ignore($existing), Rule::unique('users', 'email')->ignore($existing)], 'password' => ['nullable', 'string', 'min:12', 'max:255']]);
@@ -329,7 +327,7 @@ class B2bController extends Controller
 
     public function destroyPartner(User $user): RedirectResponse
     {
-        Gate::authorize('b2b');
+        Gate::authorize('b2b.partners.delete');
         abort_unless($user->workflowRole() === 'b2b', 403);
         if (PartnerBooking::where('user_id', $user->id)->exists()) {
             throw ValidationException::withMessages(['partner' => 'This agency has booking history. Deactivate its access instead of deleting it.']);
@@ -342,7 +340,7 @@ class B2bController extends Controller
 
     public function payment(Request $request, PartnerBooking $booking): RedirectResponse
     {
-        Gate::authorize('confirmPay');
+        Gate::authorize('b2b.collections.collect');
         $data = $request->validate(['amount_cents' => 'required|integer|min:1|max:100000000000', 'date' => 'required|date_format:Y-m-d|before_or_equal:today', 'method' => ['required', Rule::in(['Bank transfer', 'Cash', 'Card', 'Other'])], 'reference' => 'nullable|string|max:255', 'receipt' => 'required|file|mimes:pdf,png,jpg,jpeg|max:10240']);
         $path = $request->file('receipt')->store('b2b-receipts', 'local');
         abort_unless($path, 500);
@@ -372,7 +370,9 @@ class B2bController extends Controller
 
     public function receipt(Request $request, PartnerBooking $booking, string $payment): StreamedResponse
     {
-        abort_unless($request->user()->can('seeAcc') || ($request->user()->workflowRole() === 'b2b' && $booking->user_id === $request->user()->id), 403);
+        $partner = $request->user()->workflowRole() === 'b2b';
+        Gate::authorize($partner ? 'partner.bookings.download_receipt' : 'b2b.collections.download_receipt');
+        abort_if($partner && $booking->user_id !== $request->user()->id, 403);
         $row = collect($booking->payments ?? [])->firstWhere('id', $payment);
         abort_unless($row && Storage::disk('local')->exists($row['receipt_path']), 404);
 

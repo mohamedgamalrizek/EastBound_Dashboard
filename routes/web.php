@@ -11,6 +11,7 @@ use App\Http\Controllers\RoleAccessController;
 use App\Http\Controllers\SystemSettingController;
 use App\Http\Controllers\TripController;
 use App\Http\Controllers\UserAccessController;
+use App\Http\Controllers\WebsiteStudioController;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -21,22 +22,26 @@ Route::get('/', function (): RedirectResponse {
     return to_route('login');
 })->name('home');
 
+Route::get('website-assets/logo/{filename}', [WebsiteStudioController::class, 'logo'])
+    ->where('filename', '[A-Za-z0-9]+\.(png|jpg|jpeg|webp)')
+    ->name('website-studio.logo');
 Route::get('system-assets/{asset}', [SystemSettingController::class, 'asset'])->name('system-settings.asset');
 
 Route::middleware(['auth', 'verified'])->group(function () {
-    Route::get('notifications', [NotificationController::class, 'index'])->name('notifications.index');
-    Route::get('notifications/feed', [NotificationController::class, 'feed'])->name('notifications.feed');
-    Route::post('notifications/read-all', [NotificationController::class, 'readAll'])->name('notifications.read-all');
-    Route::post('notifications/{notification}/read', [NotificationController::class, 'update'])->whereUuid('notification')->name('notifications.update');
-    Route::get('notifications/{notification}/open', [NotificationController::class, 'open'])->whereUuid('notification')->name('notifications.open');
+    Route::get('notifications', [NotificationController::class, 'index'])->middleware('can:notifications.view')->name('notifications.index');
+    Route::get('notifications/feed', [NotificationController::class, 'feed'])->middleware('can:notifications.view')->name('notifications.feed');
+    Route::post('notifications/read-all', [NotificationController::class, 'readAll'])->middleware('can:notifications.mark_read')->name('notifications.read-all');
+    Route::post('notifications/{notification}/read', [NotificationController::class, 'update'])->whereUuid('notification')->middleware('can:notifications.mark_read')->name('notifications.update');
+    Route::get('notifications/{notification}/open', [NotificationController::class, 'open'])->whereUuid('notification')->middleware('can:notifications.view')->name('notifications.open');
     Route::post('insights/websites', [InsightsController::class, 'website'])->name('insights.website');
     Route::get('insights', [InsightsController::class, 'index'])->name('insights.index');
     Route::get('flow', function (Request $request): Response {
-        abort_if($request->user()->workflowRole() === 'b2b', 403);
+        abort_unless($request->user()->can('flow.view'), 403);
 
         return Inertia::render('FlowMap');
     })->name('flow');
     Route::get('hotels', [HotelController::class, 'index'])->name('hotels.index');
+    Route::delete('hotels/{hotel}', [HotelController::class, 'destroy'])->name('hotels.destroy');
     Route::post('hotels', [HotelController::class, 'store'])->name('hotels.store');
     Route::post('hotels/{hotel}/categories', [HotelController::class, 'category'])->name('hotels.category');
     Route::get('accounting', [AccountingController::class, 'index'])->name('accounting.index');
@@ -61,7 +66,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('trips/{trip}', [TripController::class, 'update'])->name('trips.update');
     Route::get('trips/{trip}/passport/{traveler}', [TripController::class, 'passport'])->name('trips.passport');
     Route::get('trips/{trip}/proof/{payment}', [TripController::class, 'proof'])->name('trips.proof');
-    Route::get('dashboard', DashboardController::class)->name('dashboard');
+    Route::get('website-studio', [WebsiteStudioController::class, 'index'])->name('website-studio.index');
+    Route::post('website-studio', [WebsiteStudioController::class, 'save'])->name('website-studio.save');
+    Route::get('dashboard', DashboardController::class)->middleware('can:dashboard.view')->name('dashboard');
     Route::post('system-settings/mail', [MailSettingController::class, 'update'])->middleware('throttle:mail-settings')->name('system-settings.mail.update');
     Route::post('system-settings/mail/test', [MailSettingController::class, 'test'])->middleware('throttle:mail-test')->name('system-settings.mail.test');
     Route::post('system-settings/lead-api-key', [SystemSettingController::class, 'leadApiKey'])->middleware('throttle:10,1')->name('system-settings.lead-api-key');

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\AccessMatrix;
 use App\Models\AccessRole;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -15,39 +16,64 @@ use Inertia\Response;
 
 class RoleAccessController extends Controller
 {
-    public function index(): Response
+    public function index(Request $request): Response
     {
-        Gate::authorize('manageUsers');
+        Gate::authorize('roles.view');
 
-        return Inertia::render('Roles', ['roles' => AccessRole::withCount('users')->orderByDesc('system')->orderBy('name')->get(), 'profiles' => config('flow.roles'), 'templates' => config('flow.permissions')]);
+        return Inertia::render('Roles', [
+            'roles' => AccessRole::withCount('users')->orderByDesc('system')->orderBy('name')->get()
+                ->map(fn (AccessRole $role): array => [...$role->toArray(), 'grants' => AccessMatrix::grants($role), 'canManage' => AccessMatrix::canManage($request->user(), $role)]),
+            'matrix' => AccessMatrix::rows(),
+            'protectedPermissions' => AccessMatrix::ADMINISTRATION,
+        ]);
     }
 
     private function validated(Request $request, ?AccessRole $role = null): array
     {
+        $matrix = $request->has('matrix_permissions');
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100', Rule::unique('access_roles')->ignore($role)],
             'description' => 'nullable|string|max:1000',
-            'profile' => ['required', Rule::in(array_keys(config('flow.roles')))],
+            'profile' => [$matrix ? 'sometimes' : 'required', Rule::in(array_keys(config('flow.roles')))],
             'read_only' => 'required|boolean',
-            'permissions' => 'present|array',
+            'permissions' => [$matrix ? 'prohibited' : 'present', 'array'],
             'permissions.*' => ['required', 'string', 'distinct', Rule::in(array_unique(array_merge(...array_values(config('flow.permissions')))))],
+            'matrix_permissions' => 'sometimes|array|list',
+            'matrix_permissions.*' => ['required', 'string', 'distinct', Rule::in(AccessMatrix::permissions())],
             'version' => 'sometimes|required|integer|min:1',
         ]);
-        if ($role && $role->profile !== $data['profile']) {
-            throw ValidationException::withMessages(['profile' => 'Create a new role to change its workspace and data scope.']);
+
+        if ($matrix) {
+            $data['profile'] = $role?->profile ?? $request->user()->workflowRole();
+            $data['permissions'] = [];
+            if ($data['read_only']) {
+                $data['matrix_permissions'] = array_values(array_intersect($data['matrix_permissions'], AccessMatrix::readPermissions()));
+            }
+        } else {
+            if ($role?->matrix_permissions !== null) {
+                throw ValidationException::withMessages(['permissions' => 'Use the permission matrix to edit this role.']);
+            }
+            if ($role && $role->profile !== $data['profile']) {
+                throw ValidationException::withMessages(['profile' => 'The existing record scope cannot be changed.']);
+            }
+            if (array_diff($data['permissions'], config('flow.permissions.'.$data['profile'], []))) {
+                throw ValidationException::withMessages(['permissions' => 'Choose permissions supported by this legacy role.']);
+            }
+            if ($data['read_only']) {
+                $data['permissions'] = array_values(array_intersect($data['permissions'], ['seeCost', 'seePlan', 'seeAcc']));
+            }
         }
-        if ($role?->key === 'gm' && ($data['read_only'] || ! in_array('manageUsers', $data['permissions'], true))) {
+
+        $proposed = (new AccessRole)->forceFill($data);
+        $grants = AccessMatrix::grants($proposed);
+        if ($role?->key === 'gm' && array_diff(AccessMatrix::ADMINISTRATION, $grants)) {
             throw ValidationException::withMessages(['permissions' => 'The General Manager role must retain account administration access.']);
         }
         if ($data['profile'] === 'ceo' && ! $data['read_only']) {
-            throw ValidationException::withMessages(['read_only' => 'The CEO workspace is always view only.']);
+            throw ValidationException::withMessages(['read_only' => 'The CEO role is always view only.']);
         }
-        $allowed = config('flow.permissions.'.$data['profile'], []);
-        if (array_diff($data['permissions'], $allowed)) {
-            throw ValidationException::withMessages(['permissions' => 'Choose permissions supported by this workspace. Use the General Manager workspace for cross-department roles.']);
-        }
-        if ($data['read_only']) {
-            $data['permissions'] = array_values(array_intersect($data['permissions'], ['seeCost', 'seePlan', 'seeAcc']));
+        if (! AccessMatrix::canManage($request->user(), $proposed)) {
+            throw ValidationException::withMessages(['permissions' => 'You can grant only permissions and record access that you hold.']);
         }
 
         return $data;
@@ -55,11 +81,10 @@ class RoleAccessController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        Gate::authorize('manageUsers');
+        Gate::authorize('roles.create');
         $data = $this->validated($request);
         unset($data['version']);
-        $role = new AccessRole;
-        $role->forceFill([...$data, 'key' => 'custom_'.Str::uuid()])->save();
+        (new AccessRole)->forceFill([...$data, 'key' => 'custom_'.Str::uuid()])->save();
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Role created. You can now assign it from Users.']);
 
         return back();
@@ -67,14 +92,15 @@ class RoleAccessController extends Controller
 
     public function update(Request $request, AccessRole $role): RedirectResponse
     {
-        Gate::authorize('manageUsers');
+        Gate::authorize('roles.update');
+        abort_unless(AccessMatrix::canManage($request->user(), $role), 403);
         $data = $this->validated($request, $role);
         DB::transaction(function () use ($role, $data, $request): void {
             $locked = AccessRole::lockForUpdate()->findOrFail($role->id);
-            if (($data['version'] ?? null) !== $locked->version) {
+            if ((int) ($data['version'] ?? 0) !== $locked->version) {
                 throw ValidationException::withMessages(['version' => 'This role changed since you opened it. Reload before saving.']);
             }
-            if ($request->user()->role === $locked->key && ($data['read_only'] || ! in_array('manageUsers', $data['permissions'], true))) {
+            if ($request->user()->role === $locked->key && array_diff(AccessMatrix::ADMINISTRATION, AccessMatrix::grants((new AccessRole)->forceFill($data)))) {
                 throw ValidationException::withMessages(['permissions' => 'You cannot remove your own administration access.']);
             }
             $locked->forceFill([...$data, 'version' => $locked->version + 1])->save();
@@ -84,11 +110,12 @@ class RoleAccessController extends Controller
         return back();
     }
 
-    public function destroy(AccessRole $role): RedirectResponse
+    public function destroy(Request $request, AccessRole $role): RedirectResponse
     {
-        Gate::authorize('manageUsers');
-        DB::transaction(function () use ($role): void {
+        Gate::authorize('roles.delete');
+        DB::transaction(function () use ($request, $role): void {
             $locked = AccessRole::lockForUpdate()->findOrFail($role->id);
+            abort_unless(AccessMatrix::canManage($request->user(), $locked), 403);
             if ($locked->system || $locked->users()->exists()) {
                 throw ValidationException::withMessages(['role' => 'Only unused custom roles can be deleted. Reassign their users first.']);
             }

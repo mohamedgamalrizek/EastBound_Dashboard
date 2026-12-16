@@ -12,7 +12,7 @@ class AccessRole extends Model
 
     protected function casts(): array
     {
-        return ['permissions' => 'array', 'read_only' => 'boolean', 'system' => 'boolean'];
+        return ['permissions' => 'array', 'matrix_permissions' => 'array', 'read_only' => 'boolean', 'system' => 'boolean'];
     }
 
     public function users(): HasMany

@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Actions\AccessMatrix;
 use App\Actions\SystemMailManager;
 use App\Models\AccessRole;
 use App\Models\CompanyExpense;
@@ -45,9 +46,10 @@ class AppServiceProvider extends ServiceProvider
         foreach ([Trip::class, PartnerBooking::class, TravelPackage::class, Vendor::class, VendorTransaction::class, CompanyExpense::class, Hotel::class, Website::class, User::class, AccessRole::class, SystemSetting::class] as $model) {
             $model::observe(WorkflowObserver::class);
         }
-        foreach (array_unique(array_merge(...array_values(config('flow.permissions')))) as $permission) {
+        foreach (array_unique([...AccessMatrix::permissions(), ...array_merge(...array_values(config('flow.permissions')))]) as $permission) {
             Gate::define($permission, fn (User $user): bool => $user->active && in_array($permission, $user->accessPermissions(), true));
         }
+        RateLimiter::for('website-api', fn (Request $request) => Limit::perMinute(180)->by('website-api:'.$request->ip()));
         RateLimiter::for('lead-api', fn (Request $request) => Limit::perMinute(60)->by('lead-api:'.$request->ip()));
         RateLimiter::for('mail-settings', fn (Request $request) => Limit::perMinute(10)->by('mail-settings:'.$request->user()->id));
         RateLimiter::for('mail-test', fn (Request $request) => Limit::perMinute(3)->by('mail-test:'.$request->user()->id));

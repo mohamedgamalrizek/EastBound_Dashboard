@@ -11,7 +11,7 @@ type Trip = {
     website: string | null;
     source: string | null;
     language: string;
-    departure: string;
+    departure: string | null;
     adults: number;
     children: number;
     customer_code: string | null;
@@ -19,7 +19,7 @@ type Trip = {
     name: string;
     destination: string;
     interest: string | null;
-    arrival: string;
+    arrival: string | null;
     stage: string;
     price_cents: number;
     owner: { name: string; team: string | null } | null;
@@ -37,6 +37,7 @@ const titles: Record<string, string> = {
     reservations: "Reservations Queue",
     confirmed: "Confirmed Trips",
     leads: "Leads",
+    lost: "Lost Leads",
     assign: "Assign Leads",
     quotations: "Quotations",
     approvals: "Pending Approval",
@@ -80,7 +81,7 @@ const duration = computed(() => {
         <div class="sales-heading">
             <h1>{{ titles[view] }}</h1>
             <button
-                v-if="['rep', 'manager', 'gm'].includes(String(page.props.auth.user.role))"
+                v-if="view === 'leads' && (page.props.flow as { permissions: string[] }).permissions.includes('trips.leads.create')"
                 class="flow-button primary"
                 @click="creating = !creating"
             >
@@ -200,8 +201,8 @@ const duration = computed(() => {
                                 <div class="flow-muted">{{ trip.country || "—" }}</div>
                             </td>
                             <td>
-                                {{ trip.arrival }} → {{ trip.departure }}
-                                <div class="flow-muted">
+                                {{ trip.arrival || "—" }} → {{ trip.departure || "—" }}
+                                <div v-if="trip.arrival && trip.departure" class="flow-muted">
                                     Nights:
                                     {{
                                         Math.round(

@@ -14,7 +14,7 @@ class Trip extends Model
 
     protected function casts(): array
     {
-        return ['travelers' => 'array', 'program' => 'array', 'payments' => 'array', 'history' => 'array', 'price_cents' => 'integer'];
+        return ['travelers' => 'array', 'itinerary' => 'array', 'program' => 'array', 'payments' => 'array', 'history' => 'array', 'price_cents' => 'integer'];
     }
 
     public function owner(): BelongsTo
@@ -22,8 +22,9 @@ class Trip extends Model
         return $this->belongsTo(User::class, 'owner_id');
     }
 
-    public function record(User $user, string $message): void
+    /** @param array<string, mixed> $details */
+    public function record(User $user, string $message, array $details = []): void
     {
-        $this->history = [...($this->history ?? []), ['at' => now()->toIso8601String(), 'by' => $user->name, 'message' => $message]];
+        $this->history = [...($this->history ?? []), ['at' => now()->toIso8601String(), 'by' => $user->name, 'message' => $message, ...$details]];
     }
 }

@@ -974,7 +974,7 @@ const charts = computed(() => {
                     >
                 </div>
                 <form
-                    v-if="can('editSources')"
+                    v-if="can('insights.company.create_source')"
                     class="filters"
                     @submit.prevent="
                         website.post(saveWebsite.url(), {

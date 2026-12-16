@@ -13,6 +13,7 @@ type Account = {
 };
 defineProps<{ users: Account[]; roles: Record<string, string> }>();
 const page = usePage();
+const can = (key: string) => (page.props.flow as { permissions: string[] }).permissions.includes(key);
 const form = useForm({
     name: '',
     email: '',
@@ -55,12 +56,12 @@ function save() {
         <h1>Account &amp; Access</h1>
         <div style="display: flex; gap: 8px; margin: 16px 0">
             <span class="flow-button primary">Users</span
-            ><Link :href="rolesIndex()" class="flow-button"
+            ><Link v-if="can('roles.view')" :href="rolesIndex()" class="flow-button"
                 >Roles &amp; Permissions</Link
             >
         </div>
 
-        <section class="flow-card">
+        <section v-if="can('users.create')" class="flow-card">
             <h2>Create account</h2>
             <form class="flow-body" @submit.prevent="create">
                 <div class="flow-form">
@@ -133,12 +134,12 @@ function save() {
                             <td>{{ user.active ? 'Active' : 'Disabled' }}</td>
                             <td>
                                 <button
-                                    v-if="user.id !== page.props.auth.user.id"
+                                    v-if="can('users.update') && user.id !== page.props.auth.user.id"
                                     class="flow-button"
                                     @click="start(user)"
                                 >
                                     Edit access</button
-                                ><span v-else class="flow-muted"
+                                ><span v-else-if="user.id === page.props.auth.user.id" class="flow-muted"
                                     >Your account</span
                                 >
                             </td>

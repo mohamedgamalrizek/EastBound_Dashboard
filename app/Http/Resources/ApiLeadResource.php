@@ -10,12 +10,14 @@ class ApiLeadResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        $nights = (int) Carbon::parse($this->arrival)->diffInDays(Carbon::parse($this->departure));
+        $duration = $this->arrival && $this->departure
+            ? (int) Carbon::parse($this->arrival)->diffInDays(Carbon::parse($this->departure)) + 1
+            : $this->requested_duration;
 
         return [
             'id' => $this->id, 'reference' => 'L-'.$this->id, 'stage' => $this->stage,
             'assignment_status' => $this->owner_id ? 'assigned' : 'waiting_for_assignment',
-            'duration' => $nights + 1, 'nights' => $nights,
+            'duration' => $duration, 'nights' => $duration === null ? null : $duration - 1,
             'received_at' => $this->created_at->toIso8601String(), 'source_created_at' => $this->source_created_at,
         ];
     }

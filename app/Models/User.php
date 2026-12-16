@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Actions\AccessMatrix;
 use Database\Factories\UserFactory;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -52,7 +53,11 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
             return [];
         }
 
-        return $role->read_only ? array_values(array_intersect($role->permissions, ['seeCost', 'seePlan', 'seeAcc'])) : $role->permissions;
+        $grants = AccessMatrix::grants($role);
+
+        return [...$grants, ...($role->matrix_permissions === null
+            ? ($role->read_only ? array_values(array_intersect($role->permissions, ['seeCost', 'seePlan', 'seeAcc'])) : $role->permissions)
+            : AccessMatrix::legacyAliases($grants))];
     }
 
     protected $attributes = ['role' => 'rep', 'active' => true];

@@ -8,22 +8,22 @@ use Illuminate\Support\Facades\Route;
 Route::middleware(['auth'])->group(function () {
     Route::redirect('settings', '/settings/profile');
 
-    Route::get('settings/profile', [ProfileController::class, 'edit'])->name('profile.edit');
-    Route::patch('settings/profile', [ProfileController::class, 'update'])->name('profile.update');
+    Route::get('settings/profile', [ProfileController::class, 'edit'])->middleware('can:account.profile.view')->name('profile.edit');
+    Route::patch('settings/profile', [ProfileController::class, 'update'])->middleware('can:account.profile.update')->name('profile.update');
 });
 
 Route::middleware(['auth', 'verified'])->group(function () {
-    Route::delete('settings/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+    Route::delete('settings/profile', [ProfileController::class, 'destroy'])->middleware('can:account.profile.delete')->name('profile.destroy');
 
     Route::get('settings/security', [SecurityController::class, 'edit'])
         ->middleware(RequirePassword::class)
-        ->name('security.edit');
+        ->middleware('can:account.security.view')->name('security.edit');
 
     Route::put('settings/password', [SecurityController::class, 'update'])
         ->middleware('throttle:6,1')
-        ->name('user-password.update');
+        ->middleware('can:account.security.update')->name('user-password.update');
 
-    Route::inertia('settings/appearance', 'settings/Appearance')->name('appearance.edit');
+    Route::inertia('settings/appearance', 'settings/Appearance')->middleware('can:account.appearance.view')->name('appearance.edit');
 });
 
 Route::get('.well-known/passkey-endpoints', function () {

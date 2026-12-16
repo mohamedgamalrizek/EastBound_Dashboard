@@ -51,12 +51,41 @@ it('creates a new lead for every valid submission even with an old idempotency h
     expect(Trip::count())->toBe(3);
 });
 
-it('validates required fields dates totals and workflow fields', function () {
+it('validates supplied dates totals and workflow fields', function () {
     $this->withHeader('X-App-Key', configureLeadApiKey());
-    $this->postJson(route('api.v1.leads.store'), ['unused' => true])->assertUnprocessable()->assertJsonValidationErrors(['full_name', 'email', 'phone', 'website', 'language', 'destinations', 'from_date', 'to_date', 'adults']);
+    $this->postJson(route('api.v1.leads.store'), ['email' => 'invalid', 'from_date' => 'invalid'])->assertUnprocessable()->assertJsonValidationErrors(['email', 'from_date']);
     $this->postJson(route('api.v1.leads.store'), leadApiPayload(['duration' => 8, 'value' => '25.009', 'adults' => 0, 'children' => -1, 'owner_id' => 1, 'stage' => 'completed']))->assertUnprocessable()->assertJsonValidationErrors(['duration', 'value', 'adults', 'children', 'owner_id', 'stage']);
     $this->postJson(route('api.v1.leads.store'), leadApiPayload(['to_date' => '2026-10-01', 'language' => 'Invalid', 'created_at' => '2099-01-01 00:00:00']))->assertUnprocessable()->assertJsonValidationErrors(['to_date', 'language', 'created_at']);
     expect(Trip::count())->toBe(0);
+});
+
+it('accepts an empty JSON object and keeps the lead in the assignment queue', function () {
+    $this->call('POST', route('api.v1.leads.store'), [], [], [], [
+        'HTTP_X_APP_KEY' => configureLeadApiKey(), 'CONTENT_TYPE' => 'application/json',
+    ], '{}')->assertCreated()
+        ->assertJsonPath('data.assignment_status', 'waiting_for_assignment')
+        ->assertJsonPath('data.duration', null)->assertJsonPath('data.nights', null);
+
+    $lead = Trip::sole();
+    expect($lead->name)->toBe('Unnamed lead')->and($lead->arrival)->toBeNull()->and($lead->departure)->toBeNull();
+    $manager = User::factory()->create(['role' => 'manager']);
+    $this->actingAs($manager)->get(route('trips.index', ['view' => 'assign']))
+        ->assertInertia(fn (Assert $page) => $page->where('trips.data.0.id', $lead->id));
+    $this->get(route('trips.show', $lead))
+        ->assertInertia(fn (Assert $page) => $page->where('trip.trip_ended', false));
+});
+
+it('stores supplied dates independently and uses a duration without both dates', function () {
+    $this->withHeader('X-App-Key', configureLeadApiKey());
+
+    $this->postJson(route('api.v1.leads.store'), ['to_date' => '2027-02-05', 'duration' => 5, 'email' => null, 'adults' => null])
+        ->assertCreated()->assertJsonPath('data.duration', 5)->assertJsonPath('data.nights', 4);
+    $lead = Trip::sole();
+    expect($lead->arrival)->toBeNull()->and($lead->departure)->toBe('2027-02-05')->and($lead->requested_duration)->toBe(5);
+
+    $this->postJson(route('api.v1.leads.store'), ['from_date' => '2027-02-01'])
+        ->assertCreated()->assertJsonPath('data.duration', null);
+    expect(Trip::latest('id')->first()->arrival)->toBe('2027-02-01');
 });
 
 it('handles optional fields and computes the duration when omitted', function () {
