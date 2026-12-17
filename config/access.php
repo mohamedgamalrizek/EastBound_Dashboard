@@ -19,7 +19,7 @@ return [
             'view' => ['rep', 'manager', 'accounting', 'reservation', 'gm', 'ceo'],
             'update' => 'editProgram', 'edit_travelers' => 'editProgram', 'upload_passport' => 'editProgram',
             'download_passport' => ['rep', 'manager', 'accounting', 'reservation', 'gm', 'ceo'],
-            'verify_traveler' => ['reservation', 'gm'], 'create_followup' => 'editProgram',
+            'verify_traveler' => ['reservation&@seeCost', 'gm&@seeCost'], 'create_followup' => 'editProgram',
             'view_costs' => 'seeCost', 'view_accounting' => 'seeAcc',
         ]],
         'trips.quotations' => ['Quotations', [
@@ -38,16 +38,16 @@ return [
         ]],
     ],
     'B2B & partner portal' => [
-        'b2b.overview' => ['B2B Overview', ['view' => ['b2bmanager', 'gm', 'ceo'], 'assign' => ['b2bmanager', 'gm']]],
-        'b2b.bookings' => ['B2B Bookings', ['view' => ['@b2b', 'ceo'], 'approve' => 'b2b', 'reject' => 'b2b', 'download_traveler' => ['gm', 'ceo', 'b2bsales', 'b2bmanager', 'reservation', 'accounting']]],
-        'b2b.reservation' => ['B2B Reservation Check', ['view' => ['reservation', 'gm', 'ceo'], 'confirm' => 'book', 'reject' => 'book']],
-        'b2b.packages' => ['B2B Packages', ['view' => ['@b2b', 'ceo'], 'create' => 'b2b', 'update' => 'b2b']],
+        'b2b.overview' => ['B2B Overview', ['view' => ['b2bmanager', 'gm', 'ceo'], 'export' => ['b2bmanager', 'gm', 'ceo'], 'assign' => ['b2bmanager', 'gm']]],
+        'b2b.bookings' => ['B2B Bookings', ['view' => ['@b2b', 'ceo'], 'approve' => 'b2b', 'reject' => 'b2b', 'view_costs' => ['@b2b', 'ceo', 'reservation', 'accounting'], 'export' => ['@b2b', 'ceo'], 'download_traveler' => ['gm', 'ceo', 'b2bsales', 'b2bmanager', 'reservation', 'accounting']]],
+        'b2b.reservation' => ['B2B Reservation Check', ['view' => ['reservation', 'gm', 'ceo'], 'confirm' => 'book', 'reject' => 'book', 'export' => ['reservation', 'gm', 'ceo']]],
+        'b2b.packages' => ['B2B Packages', ['view' => ['@b2b', 'ceo'], 'view_costs' => ['@b2b', 'ceo'], 'create' => 'b2b', 'update' => 'b2b']],
         'b2b.partners' => ['B2B Partners', ['view' => ['@b2b', 'ceo'], 'create' => 'b2b', 'update' => 'b2b', 'delete' => 'b2b']],
         'partner.packages' => ['Partner Portal · Packages', ['view' => ['b2b'], 'book' => ['b2b'], 'create_request' => ['b2b']]],
-        'partner.bookings' => ['Partner Portal · My Bookings', ['view' => ['b2b'], 'download_traveler' => ['b2b'], 'download_receipt' => ['b2b']]],
+        'partner.bookings' => ['Partner Portal · My Bookings', ['view' => ['b2b'], 'export' => ['b2b'], 'download_traveler' => ['b2b'], 'download_receipt' => ['b2b']]],
     ],
     'Accounting' => [
-        'b2b.collections' => ['B2B Collections', ['view' => 'seeAcc', 'collect' => 'confirmPay', 'download_receipt' => 'seeAcc']],
+        'b2b.collections' => ['B2B Collections', ['view' => 'seeAcc', 'collect' => 'confirmPay', 'export' => 'seeAcc', 'download_receipt' => 'seeAcc']],
         'trips.payments' => ['Customer Payments', [
             'view' => ['accounting', 'gm', 'ceo'], 'view_plan' => 'seePlan', 'update' => 'editPlan',
             'upload' => 'upload', 'confirm' => 'confirmPay', 'reject' => 'confirmPay', 'download_proof' => 'seePlan',
@@ -71,6 +71,6 @@ return [
         'roles' => ['Roles & Permissions', ['view' => 'manageUsers', 'create' => 'manageUsers', 'update' => 'manageUsers', 'delete' => 'manageUsers']],
         'account.profile' => ['Personal profile', ['view' => '*', 'update' => '*', 'delete' => '*']],
         'account.security' => ['Personal security', ['view' => '*', 'update' => '*']],
-        'account.appearance' => ['Appearance', ['view' => '*']],
+        'account.appearance' => ['Appearance', ['view' => '*', 'update' => '*']],
     ],
 ];

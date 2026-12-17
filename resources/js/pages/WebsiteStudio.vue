@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import FlowIcon from '@/components/FlowIcon.vue';
 import * as websiteApi from '@/routes/api/v1/website';
-import { index, save } from '@/routes/website-studio';
+import { index, publication, save } from '@/routes/website-studio';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref, watch } from 'vue';
 
@@ -54,6 +54,8 @@ const props = defineProps<{
         included: string | null;
     }[];
     canEdit: boolean;
+    canCreate: boolean;
+    canPublish: boolean;
     apiKeyRequired: boolean;
     websiteLogoUrl: string | null;
 }>();
@@ -307,6 +309,21 @@ async function copyUrl() {
     }
 }
 
+const publicationForm = useForm({
+    version: 0,
+    published_at: null as string | null,
+});
+function setPublication(publish: boolean) {
+    if (!props.entry || !props.canPublish) return;
+    publicationForm.version = props.entry.version;
+    publicationForm.published_at = publish
+        ? new Date().toISOString().slice(0, 16)
+        : null;
+    publicationForm.patch(publication.url(props.entry.id), {
+        preserveScroll: true,
+    });
+}
+
 function saveEntry() {
     form.transform((data) => ({
         ...data,
@@ -462,7 +479,7 @@ function moveRow(rowIndex: number, offset: number) {
                         <p>{{ counts[kind] || 0 }} published</p>
                     </div>
                     <Link
-                        v-if="!fixedEntries && canEdit && entry"
+                        v-if="!fixedEntries && canCreate && entry"
                         :href="studioUrl(kind)"
                         class="flow-button"
                     >
@@ -593,7 +610,13 @@ function moveRow(rowIndex: number, offset: number) {
                     </header>
 
                     <form class="studio-edit-form" @submit.prevent="saveEntry">
-                        <fieldset :disabled="!canEdit || form.processing">
+                        <fieldset
+                            :disabled="
+                                !canEdit ||
+                                form.processing ||
+                                (!!entry?.published_at && !canPublish)
+                            "
+                        >
                             <div
                                 v-if="kind === 'tour' && packages.length"
                                 class="studio-import"
@@ -1073,7 +1096,7 @@ function moveRow(rowIndex: number, offset: number) {
                                 </label>
                             </details>
 
-                            <div class="studio-publication">
+                            <div v-if="canPublish" class="studio-publication">
                                 <label
                                     >Publication date and time
                                     <input
@@ -1114,7 +1137,37 @@ function moveRow(rowIndex: number, offset: number) {
                                 {{ error }}
                             </li>
                         </ul>
-                        <footer v-if="canEdit" class="studio-editor-footer">
+                        <footer
+                            v-if="canPublish && !canEdit && entry"
+                            class="studio-editor-footer"
+                        >
+                            <button
+                                class="flow-button primary"
+                                type="button"
+                                :disabled="publicationForm.processing"
+                                @click="setPublication(!entry.published_at)"
+                            >
+                                {{
+                                    entry.published_at
+                                        ? 'Set as draft'
+                                        : 'Publish now'
+                                }}
+                            </button>
+                            <p
+                                v-for="(error, field) in publicationForm.errors"
+                                :key="field"
+                                class="flow-error"
+                                role="alert"
+                            >
+                                {{ error }}
+                            </p>
+                        </footer>
+                        <footer
+                            v-if="
+                                canEdit && (!entry?.published_at || canPublish)
+                            "
+                            class="studio-editor-footer"
+                        >
                             <span>{{
                                 currentStatus === 'Draft'
                                     ? 'Drafts are visible only in Website Studio.'

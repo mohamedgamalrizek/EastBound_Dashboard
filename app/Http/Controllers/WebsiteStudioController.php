@@ -58,6 +58,7 @@ class WebsiteStudioController extends Controller
                 ? TravelPackage::query()->where('active', true)->orderBy('title')->get(['id', 'title', 'days', 'nights', 'highlights', 'program', 'included'])
                 : [],
             'canEdit' => $request->user()->can($entry ? 'website.update' : 'website.create'),
+            'canCreate' => $request->user()->can('website.create'),
             'canPublish' => $request->user()->can('website.publish'),
             'apiKeyRequired' => filled(config('services.website.app_key')),
         ]);
@@ -162,6 +163,29 @@ class WebsiteStudioController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Website content saved.']);
 
         return to_route('website-studio.index', ['kind' => $kind, 'entry' => $entry->id]);
+    }
+
+    public function publication(Request $request, WebsiteContent $entry): RedirectResponse
+    {
+        Gate::authorize('website.publish');
+        $data = $request->validate(['version' => 'required|integer|min:1', 'published_at' => 'present|nullable|date_format:Y-m-d\TH:i']);
+        DB::transaction(function () use ($entry, $data): void {
+            $entry = WebsiteContent::lockForUpdate()->findOrFail($entry->id);
+            if ((int) $data['version'] !== $entry->version) {
+                throw ValidationException::withMessages(['version' => 'This entry changed. Reload before publishing.']);
+            }
+            if ($data['published_at'] && in_array($entry->kind, ['legal', 'post', 'faq', 'testimonial'], true) && blank($entry->body)) {
+                throw ValidationException::withMessages(['body' => 'Add the content before publishing.']);
+            }
+
+            $entry->forceFill([
+                'published_at' => $data['published_at'] ? Carbon::createFromFormat('!Y-m-d\TH:i', $data['published_at'], 'UTC') : null,
+                'version' => $entry->version + 1,
+            ])->save();
+        });
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Publication status saved.']);
+
+        return back();
     }
 
     public function logo(Request $request, string $filename): BinaryFileResponse

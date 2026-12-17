@@ -195,7 +195,10 @@ const today = new Date().toISOString().slice(0, 10);
         <div v-if="descriptions[view]" class="flow-info">
             {{ descriptions[view] }}
         </div>
-        <section v-if="view === 'assign' && can('trips.assign.assign')" class="flow-card">
+        <section
+            v-if="view === 'assign' && can('trips.leads.create')"
+            class="flow-card"
+        >
             <h2>
                 Add a lead manually<span class="hint"
                     >phone calls, WhatsApp, referrals… — it is counted as
@@ -330,7 +333,8 @@ const today = new Date().toISOString().slice(0, 10);
                                 <td>
                                     <select
                                         :disabled="
-                                            action.processing || !can('trips.assign.assign')
+                                            action.processing ||
+                                            !can('trips.assign.assign')
                                         "
                                         aria-label="Assign to sales owner"
                                         @change="assign(t, $event)"

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
-import { useForm } from "@inertiajs/vue3";
-import FlowIcon from "@/components/FlowIcon.vue";
-import { update, passport as passportDownload } from "@/routes/trips";
+import { computed, watch } from 'vue';
+import { useForm } from '@inertiajs/vue3';
+import FlowIcon from '@/components/FlowIcon.vue';
+import { update, passport as passportDownload } from '@/routes/trips';
 type Traveler = {
     id: string | null;
     name: string;
@@ -31,14 +31,21 @@ const fields = (t: Traveler) => ({
     name: t.name,
     relation: t.relation,
     age: t.age,
-    phone: t.phone || "",
-    nationality: t.nationality || "",
-    passport_number: t.passport_number || "",
-    passport_expiry: t.passport_expiry || "",
-    notes: t.notes || "",
+    phone: t.phone || '',
+    nationality: t.nationality || '',
+    passport_number: t.passport_number || '',
+    passport_expiry: t.passport_expiry || '',
+    notes: t.notes || '',
 });
-const form = useForm({ action: "travelers", travelers: props.travelers.map(fields) });
-const operation = useForm({ action: "passport", traveler: "", passport: null as File | null });
+const form = useForm({
+    action: 'travelers',
+    travelers: props.travelers.map(fields),
+});
+const operation = useForm({
+    action: 'passport',
+    traveler: '',
+    passport: null as File | null,
+});
 watch(
     () => props.travelers,
     (rows) => {
@@ -46,33 +53,38 @@ watch(
         form.defaults();
     },
 );
-const verified = computed(() => props.travelers.filter((t) => t.status === "Verified").length);
+const verified = computed(
+    () => props.travelers.filter((t) => t.status === 'Verified').length,
+);
 const labelFields = [
-    ["phone", "Phone / WhatsApp"],
-    ["nationality", "Nationality"],
-    ["passport_number", "Passport no."],
-    ["passport_expiry", "Passport expiry"],
+    ['phone', 'Phone / WhatsApp'],
+    ['nationality', 'Nationality'],
+    ['passport_number', 'Passport no.'],
+    ['passport_expiry', 'Passport expiry'],
 ] as const;
 function add() {
     form.travelers.push({
         id: null,
-        name: "",
-        relation: form.travelers.length ? "Companion" : "Main client",
+        name: '',
+        relation: form.travelers.length ? 'Companion' : 'Main client',
         age: 30,
-        phone: "",
-        nationality: "",
-        passport_number: "",
-        passport_expiry: "",
-        notes: "",
+        phone: '',
+        nationality: '',
+        passport_number: '',
+        passport_expiry: '',
+        notes: '',
     });
 }
 function expired(date: string) {
-    return !!date && Date.parse(date) < Date.parse(props.departure) + 182 * 86400000;
+    return (
+        !!date &&
+        Date.parse(date) < Date.parse(props.departure) + 182 * 86400000
+    );
 }
 function upload(event: Event, id: string) {
     const file = (event.target as HTMLInputElement).files?.[0];
     if (!file) return;
-    operation.action = "passport";
+    operation.action = 'passport';
     operation.traveler = id;
     operation.passport = file;
     operation.post(update.url(props.tripId), {
@@ -81,7 +93,7 @@ function upload(event: Event, id: string) {
     });
 }
 function verify(id: string) {
-    operation.action = "verify";
+    operation.action = 'verify';
     operation.traveler = id;
     operation.passport = null;
     operation.post(update.url(props.tripId), { preserveScroll: true });
@@ -93,9 +105,19 @@ function verify(id: string) {
             2. Travelers &amp; companions<span class="hint traveler-heading"
                 ><span
                     class="sales-badge"
-                    :class="verified === travelers.length ? 'stage-green' : 'stage-amber'"
-                    >{{ verified }}/{{ travelers.length }} passports verified</span
-                ><button v-if="editable" type="button" class="flow-button primary" @click="add">
+                    :class="
+                        verified === travelers.length
+                            ? 'stage-green'
+                            : 'stage-amber'
+                    "
+                    >{{ verified }}/{{ travelers.length }} passports
+                    verified</span
+                ><button
+                    v-if="editable"
+                    type="button"
+                    class="flow-button primary"
+                    @click="add"
+                >
                     <FlowIcon name="plus" :size="14" />Add companion
                 </button></span
             >
@@ -103,11 +125,17 @@ function verify(id: string) {
         <div class="flow-body">
             <p class="flow-muted" style="margin-bottom: 12px">
                 <template v-if="editable"
-                    >Add every traveler with age, phone, nationality and passport. Ages update the
-                    adults / children count automatically. </template
-                >Reservation verifies passports before sending rooming lists to hotels.
+                    >Add every traveler with age, phone, nationality and
+                    passport. Ages update the adults / children count
+                    automatically. </template
+                >Reservation verifies passports before sending rooming lists to
+                hotels.
             </p>
-            <form @submit.prevent="form.post(update.url(tripId), { preserveScroll: true })">
+            <form
+                @submit.prevent="
+                    form.post(update.url(tripId), { preserveScroll: true })
+                "
+            >
                 <div class="travelers-grid">
                     <article
                         v-for="(traveler, i) in form.travelers"
@@ -125,8 +153,16 @@ function verify(id: string) {
                             /><b v-else style="flex: 1">{{ traveler.name }}</b
                             ><span
                                 class="sales-badge"
-                                :class="Number(traveler.age) < 12 ? 'stage-amber' : 'stage-blue'"
-                                >{{ Number(traveler.age) < 12 ? "Child" : "Adult" }}</span
+                                :class="
+                                    Number(traveler.age) < 12
+                                        ? 'stage-amber'
+                                        : 'stage-blue'
+                                "
+                                >{{
+                                    Number(traveler.age) < 12
+                                        ? 'Child'
+                                        : 'Adult'
+                                }}</span
                             ><button
                                 v-if="canVerify && traveler.id"
                                 type="button"
@@ -135,9 +171,9 @@ function verify(id: string) {
                                 @click="verify(traveler.id)"
                             >
                                 {{
-                                    travelers[i]?.status === "Verified"
-                                        ? "✓ Verified"
-                                        : "Mark verified"
+                                    travelers[i]?.status === 'Verified'
+                                        ? '✓ Verified'
+                                        : 'Mark verified'
                                 }}</button
                             ><span
                                 v-else
@@ -147,7 +183,7 @@ function verify(id: string) {
                                         ? 'stage-green'
                                         : 'stage-amber'
                                 "
-                                >{{ travelers[i]?.status || "Pending" }}</span
+                                >{{ travelers[i]?.status || 'Pending' }}</span
                             ><button
                                 v-if="editable && form.travelers.length > 1"
                                 type="button"
@@ -160,7 +196,10 @@ function verify(id: string) {
                         </div>
                         <div class="traveler-fields">
                             <label
-                                >Relation<select v-if="editable" v-model="traveler.relation">
+                                >Relation<select
+                                    v-if="editable"
+                                    v-model="traveler.relation"
+                                >
                                     <option>Main client</option>
                                     <option>Spouse</option>
                                     <option>Child</option>
@@ -175,20 +214,27 @@ function verify(id: string) {
                                     max="110"
                                     required
                                 /><b v-else>{{ traveler.age }}</b></label
-                            ><label v-for="[key, label] in labelFields" :key="key"
+                            ><label
+                                v-for="[key, label] in labelFields"
+                                :key="key"
                                 >{{ label
                                 }}<input
                                     v-if="editable"
                                     v-model="traveler[key]"
-                                    :type="key === 'passport_expiry' ? 'date' : 'text'"
-                                /><b v-else>{{ traveler[key] || "—" }}</b
+                                    :type="
+                                        key === 'passport_expiry'
+                                            ? 'date'
+                                            : 'text'
+                                    "
+                                /><b v-else>{{ traveler[key] || '—' }}</b
                                 ><span
                                     v-if="
                                         key === 'passport_expiry' &&
                                         expired(traveler.passport_expiry)
                                     "
                                     class="flow-error"
-                                    >Expires less than 6 months after the trip</span
+                                    >Expires less than 6 months after the
+                                    trip</span
                                 ></label
                             >
                         </div>
@@ -197,8 +243,11 @@ function verify(id: string) {
                             <div class="sales-actions" style="margin-top: 4px">
                                 <a
                                     v-if="
-                                        canDownload && traveler.id &&
-                                        travelers.find((t) => t.id === traveler.id)?.has_passport
+                                        canDownload &&
+                                        traveler.id &&
+                                        travelers.find(
+                                            (t) => t.id === traveler.id,
+                                        )?.has_passport
                                     "
                                     :href="
                                         passportDownload.url({
@@ -208,38 +257,66 @@ function verify(id: string) {
                                     "
                                     class="flow-button"
                                     ><FlowIcon name="clip" :size="14" />{{
-                                        travelers.find((t) => t.id === traveler.id)?.passport_name
+                                        travelers.find(
+                                            (t) => t.id === traveler.id,
+                                        )?.passport_name
                                     }}</a
-                                ><span v-else class="flow-muted">Not uploaded</span
-                                ><label v-if="canUpload && traveler.id" class="flow-button"
+                                ><span v-else class="flow-muted"
+                                    >Not uploaded</span
+                                ><label
+                                    v-if="canUpload && traveler.id"
+                                    class="flow-button"
                                     >{{
-                                        travelers.find((t) => t.id === traveler.id)?.has_passport
-                                            ? "Replace"
-                                            : "Upload passport"
+                                        travelers.find(
+                                            (t) => t.id === traveler.id,
+                                        )?.has_passport
+                                            ? 'Replace'
+                                            : 'Upload passport'
                                     }}<input
                                         type="file"
                                         accept=".pdf,.jpg,.jpeg,.png"
                                         style="display: none"
-                                        :disabled="operation.processing || form.isDirty"
-                                        @change="upload($event, traveler.id)" /></label
+                                        :disabled="
+                                            operation.processing || form.isDirty
+                                        "
+                                        @change="
+                                            upload($event, traveler.id)
+                                        " /></label
                                 ><span
-                                    v-if="canUpload && (!traveler.id || form.isDirty)"
+                                    v-if="
+                                        canUpload &&
+                                        (!traveler.id || form.isDirty)
+                                    "
                                     class="flow-muted"
-                                    >Save traveler details before uploading.</span
+                                    >Save traveler details before
+                                    uploading.</span
                                 >
                             </div></label
                         ><label class="traveler-extra"
-                            >Special notes (rooming, food allergies, special needs)<input
+                            >Special notes (rooming, food allergies, special
+                            needs)<input
                                 v-if="editable"
                                 v-model="traveler.notes"
                                 placeholder="e.g. extra bed, vegetarian, wheelchair"
-                            /><b v-else>{{ traveler.notes || "—" }}</b></label
+                            /><b v-else>{{ traveler.notes || '—' }}</b></label
                         >
                     </article>
                 </div>
-                <p v-if="!form.travelers.length" class="flow-empty">No travelers added yet.</p>
-                <p v-for="(error, key) in form.errors" :key="key" class="flow-error">{{ error }}</p>
-                <p v-for="(error, key) in operation.errors" :key="key" class="flow-error">
+                <p v-if="!form.travelers.length" class="flow-empty">
+                    No travelers added yet.
+                </p>
+                <p
+                    v-for="(error, key) in form.errors"
+                    :key="key"
+                    class="flow-error"
+                >
+                    {{ error }}
+                </p>
+                <p
+                    v-for="(error, key) in operation.errors"
+                    :key="key"
+                    class="flow-error"
+                >
                     {{ error }}
                 </p>
                 <button

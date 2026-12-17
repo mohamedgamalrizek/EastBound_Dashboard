@@ -36,6 +36,8 @@ class B2bController extends Controller
         if ($partner) {
             $packages->where('active', true)->select(['id', 'title', 'language', 'destination', 'days', 'nights', 'adult_cents', 'child_cents', 'highlights', 'program', 'included', 'active', 'rates', 'supplements', 'free_under', 'child_max']);
         }
+        $canSeeBookingCosts = ! $partner && $request->user()->can('b2b.bookings.view_costs');
+        $canSeePackageCosts = ! $partner && $request->user()->can('b2b.packages.view_costs');
         $bookings = PartnerBooking::with('user:id,name')->latest('id');
         if ($partner) {
             $bookings->where('user_id', $request->user()->id);
@@ -43,13 +45,13 @@ class B2bController extends Controller
         if ($view === 'collections') {
             $bookings->where('status', 'Approved');
         }
-        $rows = $bookings->get()->map(function (PartnerBooking $booking) use ($partner): array {
+        $rows = $bookings->get()->map(function (PartnerBooking $booking) use ($canSeeBookingCosts): array {
             $data = $booking->toArray();
             $data['received_cents'] = $booking->receivedCents();
             $data['remaining_cents'] = max(0, $booking->total_cents - $booking->receivedCents());
             $data['travelers'] = collect($booking->travelers ?? [])->map(fn (array $t): array => Arr::except($t, ['copy_path']))->all();
             $data['payments'] = collect($booking->payments ?? [])->map(fn (array $p): array => Arr::except($p, ['receipt_path']))->all();
-            if ($partner) {
+            if (! $canSeeBookingCosts) {
                 unset($data['cost_cents']);
             }
 
@@ -57,9 +59,10 @@ class B2bController extends Controller
         });
 
         return Inertia::render(in_array($view, ['overview', 'reservation'], true) ? 'B2bWork' : 'B2b', [
-            'salesPeople' => $request->user()->can('b2b.overview.assign') ? User::whereIn('role', AccessRole::keysFor(['b2bsales', 'b2bmanager']))->where('active', true)->get(['id', 'name']) : [], 'view' => $view, 'partner' => $partner, 'selectedBooking' => $request->integer('booking') ?: null, 'selectedInvoice' => $request->integer('invoice') ?: null, 'credentials' => $view === 'partners' ? $request->session()->pull('partner_credentials') : null, 'packages' => $view === 'packages' ? $packages->orderBy('title')->get()->map(function (TravelPackage $package) use ($partner, $rows): array {
+            'salesPeople' => $request->user()->can('b2b.overview.assign') ? User::whereIn('role', AccessRole::keysFor(['b2bsales', 'b2bmanager']))->where('active', true)->get(['id', 'name']) : [], 'view' => $view, 'partner' => $partner, 'selectedBooking' => $request->integer('booking') ?: null, 'selectedInvoice' => $request->integer('invoice') ?: null, 'credentials' => $view === 'partners' ? $request->session()->pull('partner_credentials') : null, 'packages' => $view === 'packages' ? $packages->orderBy('title')->get()->map(function (TravelPackage $package) use ($partner, $rows, $canSeePackageCosts): array {
                 $row = $package->toArray();
-                if ($partner) {
+                if (! $canSeePackageCosts) {
+                    unset($row['adult_cost_cents'], $row['child_cost_cents']);
                     $row['rates'] = collect($package->rates ?? [])->map(fn (array $r): array => Arr::except($r, ['adult_cost_cents', 'child_cost_cents', 'single_cost_cents']))->all();
                     $row['supplements'] = collect($package->supplements ?? [])->map(fn (array $r): array => Arr::except($r, ['cost_cents']))->all();
                 }

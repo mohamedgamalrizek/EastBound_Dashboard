@@ -24,6 +24,8 @@ defineOptions({
 });
 
 const page = usePage();
+const can = (key: string) =>
+    (page.props.flow as { permissions: string[] }).permissions.includes(key);
 const user = computed(() => page.props.auth.user);
 </script>
 
@@ -51,6 +53,7 @@ const user = computed(() => page.props.auth.user);
                     class="mt-1 block w-full"
                     name="name"
                     :default-value="user.name"
+                    :readonly="!can('account.profile.update')"
                     required
                     autocomplete="name"
                     placeholder="Full name"
@@ -66,6 +69,7 @@ const user = computed(() => page.props.auth.user);
                     class="mt-1 block w-full"
                     name="email"
                     :default-value="user.email"
+                    :readonly="!can('account.profile.update')"
                     required
                     autocomplete="username"
                     placeholder="Email address"
@@ -93,7 +97,10 @@ const user = computed(() => page.props.auth.user);
                 </div>
             </div>
 
-            <div class="flex items-center gap-4">
+            <div
+                v-if="can('account.profile.update')"
+                class="flex items-center gap-4"
+            >
                 <Button :disabled="processing" data-test="update-profile-button"
                     >Save</Button
                 >
@@ -101,5 +108,5 @@ const user = computed(() => page.props.auth.user);
         </Form>
     </div>
 
-    <DeleteUser />
+    <DeleteUser v-if="can('account.profile.delete')" />
 </template>

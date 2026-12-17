@@ -20,7 +20,10 @@ const props = defineProps<{
     pendingHotels: { id: number; name: string; country: string | null }[];
 }>();
 const page = usePage();
-const can = (ability: string) => (page.props.flow as { permissions: string[] }).permissions.includes(ability);
+const can = (ability: string) =>
+    (page.props.flow as { permissions: string[] }).permissions.includes(
+        ability,
+    );
 const canEdit = computed(() => can('hotels.update'));
 const countries = [
     'Egypt',
@@ -315,7 +318,9 @@ function remove(h: Hotel) {
                             {{ error }}
                         </p>
                         <div class="edit-actions">
-                            <div v-if="can('hotels.delete') && deleting === h.id">
+                            <div
+                                v-if="can('hotels.delete') && deleting === h.id"
+                            >
                                 <span>Delete this hotel?</span
                                 ><button
                                     type="button"
@@ -333,7 +338,8 @@ function remove(h: Hotel) {
                                 </button>
                             </div>
                             <div v-else>
-                                <button v-if="can('hotels.delete')"
+                                <button
+                                    v-if="can('hotels.delete')"
                                     type="button"
                                     class="flow-button"
                                     :disabled="!!h.usage_count"
@@ -378,11 +384,38 @@ function remove(h: Hotel) {
                                 Edit
                             </button>
                         </div>
-                        <button v-if="can('hotels.delete') && !canEdit && deleting !== h.id" type="button" class="flow-button" @click="deleting = h.id">Delete</button>
+                        <button
+                            v-if="
+                                can('hotels.delete') &&
+                                !canEdit &&
+                                deleting !== h.id
+                            "
+                            :disabled="!!h.usage_count"
+                            type="button"
+                            class="flow-button"
+                            @click="deleting = h.id"
+                        >
+                            Delete
+                        </button>
                     </header>
-                    <div v-if="can('hotels.delete') && !canEdit && deleting === h.id" class="sales-actions">
-                        <button class="flow-button" @click="deleting = null">Cancel</button>
-                        <button class="flow-button primary" :disabled="deleteForm.processing" @click="remove(h)">Confirm delete</button>
+                    <div
+                        v-if="
+                            can('hotels.delete') &&
+                            !canEdit &&
+                            deleting === h.id
+                        "
+                        class="sales-actions"
+                    >
+                        <button class="flow-button" @click="deleting = null">
+                            Cancel
+                        </button>
+                        <button
+                            class="flow-button primary"
+                            :disabled="deleteForm.processing"
+                            @click="remove(h)"
+                        >
+                            Confirm delete
+                        </button>
                     </div>
                     <h3>ROOM CATEGORY</h3>
                     <span

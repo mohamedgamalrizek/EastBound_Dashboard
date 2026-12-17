@@ -394,7 +394,10 @@ function togglePackage(p: Package) {
             :mode="documentMode"
             @close="documentBooking = null"
         />
-        <section v-if="collectBooking && can('confirmPay')" class="flow-card">
+        <section
+            v-if="collectBooking && can('b2b.collections.collect')"
+            class="flow-card"
+        >
             <h2>
                 Record payment — {{ collectBooking.invoice_code }}
                 <button class="flow-button" @click="collectBooking = null">
@@ -476,7 +479,7 @@ function togglePackage(p: Package) {
             <div class="sales-heading">
                 <h1>{{ title }}</h1>
                 <button
-                    v-if="partner"
+                    v-if="partner && can('partner.packages.create_request')"
                     class="flow-button primary"
                     @click="tailorOpen = true"
                 >
@@ -508,7 +511,15 @@ function togglePackage(p: Package) {
                               : 'Review booking requests from partner agencies and set their payment deadlines.'
                 }}
             </div>
-            <section v-if="view === 'packages' && can('b2b')" class="flow-card">
+            <section
+                v-if="
+                    view === 'packages' &&
+                    (form.id
+                        ? can('b2b.packages.update')
+                        : can('b2b.packages.create'))
+                "
+                class="flow-card"
+            >
                 <h2>
                     <FlowIcon name="map" />{{
                         form.id
@@ -696,7 +707,10 @@ function togglePackage(p: Package) {
                         <td>
                             <button
                                 class="flow-button"
-                                :disabled="!can('b2b') || toggle.processing"
+                                :disabled="
+                                    !can('b2b.packages.update') ||
+                                    toggle.processing
+                                "
                                 @click="togglePackage(p)"
                             >
                                 {{ p.active ? '✓ Visible' : 'Hidden' }}
@@ -705,7 +719,7 @@ function togglePackage(p: Package) {
                         <td>
                             <button
                                 class="flow-button"
-                                v-if="can('b2b')"
+                                v-if="can('b2b.packages.update')"
                                 @click="edit(p)"
                             >
                                 Edit
@@ -742,7 +756,12 @@ function togglePackage(p: Package) {
                                 <b>{{ money(p.adult_cents) }}</b> / adult ·
                                 {{ money(p.child_cents) }} / child
                             </p>
-                            <p v-if="!partner" class="flow-muted">
+                            <p
+                                v-if="
+                                    !partner && can('b2b.packages.view_costs')
+                                "
+                                class="flow-muted"
+                            >
                                 PKG-{{ p.id }} ·
                                 {{ p.active ? 'Visible' : 'Hidden' }} · Margin /
                                 adult:
@@ -762,7 +781,7 @@ function togglePackage(p: Package) {
                                 >
                                     View &amp; book</button
                                 ><button
-                                    v-if="can('b2b')"
+                                    v-if="can('b2b.packages.update')"
                                     class="flow-button"
                                     @click="edit(p)"
                                 >
@@ -797,7 +816,11 @@ function togglePackage(p: Package) {
                     }}
                 </h2>
                 <form
-                    v-if="can('b2b')"
+                    v-if="
+                        agency.id
+                            ? can('b2b.partners.update')
+                            : can('b2b.partners.create')
+                    "
                     class="flow-body"
                     @submit.prevent="
                         agency.post(savePartner.url(), {
@@ -929,12 +952,12 @@ function togglePackage(p: Package) {
                                 <td>
                                     <button
                                         class="flow-button"
-                                        v-if="can('b2b')"
+                                        v-if="can('b2b.partners.update')"
                                         @click="editPartner(p)"
                                     >
                                         Edit / reset password</button
                                     ><button
-                                        v-if="can('b2b')"
+                                        v-if="can('b2b.partners.update')"
                                         class="flow-button"
                                         @click="
                                             editPartner(p);
@@ -950,14 +973,15 @@ function togglePackage(p: Package) {
                                         }}</button
                                     ><button
                                         v-if="
-                                            can('b2b') &&
+                                            can('b2b.partners.delete') &&
                                             deletingPartner !== p.id
                                         "
                                         class="flow-button"
                                         @click="deletingPartner = p.id"
                                     >
                                         Delete</button
-                                    ><template v-else-if="can('b2b')"
+                                    ><template
+                                        v-else-if="can('b2b.partners.delete')"
                                         ><button
                                             class="flow-button"
                                             :disabled="deletePartner.processing"
@@ -1067,7 +1091,9 @@ function togglePackage(p: Package) {
                         </td>
                         <td>
                             <button
-                                v-if="can('confirmPay') && !b.paid_at"
+                                v-if="
+                                    can('b2b.collections.collect') && !b.paid_at
+                                "
                                 class="flow-button primary"
                                 :disabled="action.processing"
                                 @click="
@@ -1182,7 +1208,9 @@ function togglePackage(p: Package) {
                                 <td>
                                     <button
                                         v-if="
-                                            can('b2b') && b.status === 'Pending'
+                                            (can('b2b.bookings.approve') ||
+                                                can('b2b.bookings.reject')) &&
+                                            b.status === 'Pending'
                                         "
                                         class="flow-button"
                                         @click="review = b.id"
@@ -1190,7 +1218,7 @@ function togglePackage(p: Package) {
                                         Review</button
                                     ><button
                                         v-if="
-                                            can('confirmPay') &&
+                                            can('b2b.collections.collect') &&
                                             b.status === 'Approved' &&
                                             !b.paid_at
                                         "
@@ -1221,12 +1249,14 @@ function togglePackage(p: Package) {
                                             v-model="action.reason"
                                             placeholder="Reason for rejection"
                                         /><button
+                                            v-if="can('b2b.bookings.approve')"
                                             class="flow-button primary"
                                             :disabled="action.processing"
                                             @click="decide(b, 'approve')"
                                         >
                                             Approve</button
                                         ><button
+                                            v-if="can('b2b.bookings.reject')"
                                             class="flow-button"
                                             :disabled="action.processing"
                                             @click="decide(b, 'reject')"
@@ -1369,7 +1399,9 @@ function togglePackage(p: Package) {
                             <button
                                 class="flow-button primary"
                                 :disabled="
-                                    request.processing || pricePreview === null
+                                    !can('partner.packages.book') ||
+                                    request.processing ||
+                                    pricePreview === null
                                 "
                             >
                                 Send booking request

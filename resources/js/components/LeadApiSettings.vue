@@ -8,7 +8,12 @@ export type LeadIntegration = {
     rotated_at: string | null;
     endpoint: string;
 };
-const props = defineProps<{ integration: LeadIntegration; canEdit: boolean }>();
+const props = defineProps<{
+    integration: LeadIntegration;
+    canReveal: boolean;
+    canRotate: boolean;
+    canRevoke: boolean;
+}>();
 const keyInput = ref<HTMLInputElement | null>(null);
 const enabled = ref(props.integration.enabled),
     version = ref(props.integration.version),
@@ -123,9 +128,11 @@ async function copy() {
                 ><span>Body: <b>application/json</b></span
                 ><span>Limit: <b>60 requests / minute / IP</b></span>
             </div>
-            <div v-if="!canEdit" class="flow-info">
-                Integration status is visible here. Keys can only be viewed or
-                changed by a user with Manage system settings permission.
+            <div
+                v-if="!canReveal && !canRotate && !canRevoke"
+                class="flow-info"
+            >
+                Your role can view the integration status.
             </div>
             <template v-else
                 ><label class="api-key"
@@ -167,7 +174,7 @@ async function copy() {
                 >
                 <div class="api-actions">
                     <button
-                        v-if="enabled && !key"
+                        v-if="canReveal && enabled && !key"
                         type="button"
                         class="flow-button"
                         :disabled="busy"
@@ -175,6 +182,7 @@ async function copy() {
                     >
                         Reveal current key</button
                     ><button
+                        v-if="canRotate"
                         type="button"
                         class="flow-button primary"
                         :disabled="busy"
@@ -192,7 +200,7 @@ async function copy() {
                                   : 'Generate key'
                         }}</button
                     ><button
-                        v-if="enabled"
+                        v-if="canRevoke && enabled"
                         type="button"
                         class="flow-button"
                         :disabled="busy"

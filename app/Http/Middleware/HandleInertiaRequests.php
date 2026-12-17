@@ -53,26 +53,39 @@ class HandleInertiaRequests extends Middleware
 
     private function counts(Request $request): array
     {
-        $role = $request->user()?->workflowRole() === 'ceo' ? 'gm' : $request->user()?->workflowRole();
+        $user = $request->user();
+        if (! $user) {
+            return [];
+        }
         $counts = [];
-        if (in_array($role, ['manager', 'gm'], true)) {
+        if ($user->can('trips.assign.view')) {
             $counts['Assign Leads'] = Trip::whereNull('owner_id')->count();
+        }
+        if ($user->can('trips.approvals.view')) {
             $counts['Pending Approval'] = Trip::where('stage', 'pending_approval')->count();
         }
-        if (in_array($role, ['reservation', 'gm'], true)) {
+        if ($user->can('b2b.reservation.view')) {
             $counts['B2B Reservation check'] = PartnerBooking::where('status', 'Reservation')->count();
+        }
+        if ($user->can('trips.reservations.view')) {
             $counts['Reservations Queue'] = Trip::where('stage', 'sales_order')->count();
         }
-        if (in_array($role, ['b2bsales', 'b2bmanager', 'gm'], true)) {
+        if ($user->can('b2b.bookings.view')) {
             $counts['B2B Bookings'] = PartnerBooking::where('status', 'Pending')->count();
         }
-        if (in_array($role, ['accounting', 'gm'], true)) {
+        if ($user->can('b2b.collections.view')) {
             $counts['B2B Collections'] = PartnerBooking::where('status', 'Approved')->whereNull('paid_at')->where('pay_due', '<=', now()->addDays(7)->toDateString())->count();
-            $counts['Customer Payments'] = 0;
-            $counts['Vendor Bills'] = 0;
-            foreach (Trip::select(['payments', 'program'])->where('stage', '!=', 'completed')->cursor() as $trip) {
-                $counts['Customer Payments'] += collect($trip->payments ?? [])->where('status', 'uploaded')->count();
-                $counts['Vendor Bills'] += collect($trip->program ?? [])->filter(fn (array $line): bool => ($line['status'] ?? '') === 'booked' && collect($line['installments'] ?? [])->contains(fn (array $i): bool => ! $i['paid'] && $i['due'] <= now()->addDays(14)->toDateString()))->count();
+        }
+        $paymentCount = $user->can('trips.payments.view');
+        $billCount = $user->can('accounting.bills.view');
+        if ($paymentCount || $billCount) {
+            foreach (Trip::select(['payments', 'program'])->where('stage', '!=', 'completed')->when($user->workflowRole() === 'rep', fn ($query) => $query->where('owner_id', $user->id))->cursor() as $trip) {
+                if ($paymentCount) {
+                    $counts['Customer Payments'] = ($counts['Customer Payments'] ?? 0) + collect($trip->payments ?? [])->where('status', 'uploaded')->count();
+                }
+                if ($billCount) {
+                    $counts['Vendor Bills'] = ($counts['Vendor Bills'] ?? 0) + collect($trip->program ?? [])->filter(fn (array $line): bool => ($line['status'] ?? '') === 'booked' && collect($line['installments'] ?? [])->contains(fn (array $i): bool => ! $i['paid'] && $i['due'] <= now()->addDays(14)->toDateString()))->count();
+                }
             }
         }
 

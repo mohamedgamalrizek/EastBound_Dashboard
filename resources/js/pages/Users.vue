@@ -11,14 +11,19 @@ type Account = {
     team: string | null;
     active: boolean;
 };
-defineProps<{ users: Account[]; roles: Record<string, string> }>();
+const props = defineProps<{
+    users: Account[];
+    roles: Record<string, string>;
+    assignableRoles: Record<string, string>;
+}>();
 const page = usePage();
-const can = (key: string) => (page.props.flow as { permissions: string[] }).permissions.includes(key);
+const can = (key: string) =>
+    (page.props.flow as { permissions: string[] }).permissions.includes(key);
 const form = useForm({
     name: '',
     email: '',
     password: '',
-    role: 'rep',
+    role: Object.keys(props.assignableRoles)[0] ?? '',
     team: '',
 });
 const editing = ref<number | null>(null);
@@ -56,7 +61,10 @@ function save() {
         <h1>Account &amp; Access</h1>
         <div style="display: flex; gap: 8px; margin: 16px 0">
             <span class="flow-button primary">Users</span
-            ><Link v-if="can('roles.view')" :href="rolesIndex()" class="flow-button"
+            ><Link
+                v-if="can('roles.view')"
+                :href="rolesIndex()"
+                class="flow-button"
                 >Roles &amp; Permissions</Link
             >
         </div>
@@ -86,7 +94,7 @@ function save() {
                     ><label
                         >Role<select v-model="form.role">
                             <option
-                                v-for="(title, key) in roles"
+                                v-for="(title, key) in assignableRoles"
                                 :key="key"
                                 :value="key"
                             >
@@ -134,12 +142,20 @@ function save() {
                             <td>{{ user.active ? 'Active' : 'Disabled' }}</td>
                             <td>
                                 <button
-                                    v-if="can('users.update') && user.id !== page.props.auth.user.id"
+                                    v-if="
+                                        can('users.update') &&
+                                        !!assignableRoles[user.role] &&
+                                        user.id !== page.props.auth.user.id
+                                    "
                                     class="flow-button"
                                     @click="start(user)"
                                 >
                                     Edit access</button
-                                ><span v-else-if="user.id === page.props.auth.user.id" class="flow-muted"
+                                ><span
+                                    v-else-if="
+                                        user.id === page.props.auth.user.id
+                                    "
+                                    class="flow-muted"
                                     >Your account</span
                                 >
                             </td>
@@ -155,7 +171,7 @@ function save() {
                     <label
                         >Role<select v-model="edit.role">
                             <option
-                                v-for="(title, key) in roles"
+                                v-for="(title, key) in assignableRoles"
                                 :key="key"
                                 :value="key"
                             >

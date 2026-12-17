@@ -26,23 +26,31 @@ class AccountingController extends Controller
         abort_unless(in_array($view, ['invoices', 'receivables', 'vendors', 'bills', 'payables', 'expenses', 'report'], true), 404);
         Gate::authorize('accounting.'.$view.'.view');
         $financial = $view !== 'vendors' || $request->user()->can('accounting.vendors.view_financial');
-        $extras = $financial ? CompanyExpense::whereNotNull('trip_id')->get(['id', 'trip_id', 'date', 'description', 'vendor', 'amount_cents', 'receipt_name'])->groupBy('trip_id') : collect();
-        $trips = $financial ? Trip::with('owner:id,name')->whereNotNull('order_code')->get()->map(function (Trip $trip) use ($extras): array {
-            $data = $trip->only(['id', 'name', 'email', 'phone', 'country', 'website', 'destination', 'arrival', 'departure', 'adults', 'children', 'stage', 'price_cents', 'order_code', 'invoice_code', 'customer_code', 'program']);
-            $data['extras'] = ($extras[$trip->id] ?? collect())->all();
-            $data['owner_name'] = $trip->owner?->name;
-            $data['payments'] = collect($trip->payments ?? [])->map(fn (array $p): array => Arr::except($p, ['proof']))->all();
-            $data['invoice_date'] = collect($data['payments'])->where('status', 'confirmed')->min('confirmed_at');
+        $tripData = $financial && $view !== 'expenses';
+        $vendorData = $financial && in_array($view, ['vendors', 'bills', 'payables', 'report'], true);
+        $canSeeTripExtras = $financial && in_array($view, ['invoices', 'report'], true);
+        $extras = $canSeeTripExtras ? CompanyExpense::whereNotNull('trip_id')->get(['id', 'trip_id', 'date', 'description', 'vendor', 'amount_cents', 'receipt_name'])->groupBy('trip_id') : collect();
+        $trips = $tripData ? Trip::with('owner:id,name')->whereNotNull('order_code')
+            ->when($request->user()->workflowRole() === 'rep', fn ($query) => $query->where('owner_id', $request->user()->id))
+            ->get()->map(function (Trip $trip) use ($extras, $vendorData): array {
+                $data = $trip->only(['id', 'name', 'email', 'phone', 'country', 'website', 'destination', 'arrival', 'departure', 'adults', 'children', 'stage', 'price_cents', 'order_code', 'invoice_code', 'customer_code', 'program']);
+                if (! $vendorData) {
+                    $data['program'] = collect($trip->program ?? [])->map(fn (array $line): array => Arr::only($line, ['name', 'kind', 'city', 'date', 'end', 'rooms', 'status']))->all();
+                }
+                $data['extras'] = ($extras[$trip->id] ?? collect())->all();
+                $data['owner_name'] = $trip->owner?->name;
+                $data['payments'] = collect($trip->payments ?? [])->map(fn (array $p): array => Arr::except($p, ['proof']))->all();
+                $data['invoice_date'] = collect($data['payments'])->where('status', 'confirmed')->min('confirmed_at');
 
-            return $data;
-        }) : [];
+                return $data;
+            }) : [];
 
         return Inertia::render('Accounting', [
             'view' => $view, 'trips' => $trips,
-            'vendors' => Vendor::orderBy('name')->get(),
-            'transactions' => $financial ? VendorTransaction::orderBy('date')->get() : [],
-            'expenses' => $financial ? CompanyExpense::whereNull('trip_id')->latest('date')->get(['id', 'date', 'category', 'description', 'amount_cents', 'receipt_name']) : [],
-            'bookings' => $financial ? PartnerBooking::with('user:id,name')->where('status', 'Approved')->get(['id', 'user_id', 'snapshot', 'total_cents', 'cost_cents', 'invoice_code', 'pay_due', 'approved_at', 'paid_at', 'payments'])->map(fn (PartnerBooking $booking): array => [...$booking->toArray(), 'payments' => collect($booking->payments ?? [])->map(fn (array $payment): array => Arr::except($payment, ['receipt_path']))->all(), 'received_cents' => $booking->receivedCents(), 'remaining_cents' => max(0, $booking->total_cents - $booking->receivedCents())]) : [],
+            'vendors' => $vendorData || $view === 'vendors' ? Vendor::orderBy('name')->get() : [],
+            'transactions' => $vendorData ? VendorTransaction::orderBy('date')->get() : [],
+            'expenses' => in_array($view, ['expenses', 'report'], true) ? CompanyExpense::whereNull('trip_id')->latest('date')->get(['id', 'date', 'category', 'description', 'amount_cents', 'receipt_name']) : [],
+            'bookings' => in_array($view, ['invoices', 'receivables', 'report'], true) ? PartnerBooking::with('user:id,name')->where('status', 'Approved')->get(['id', 'user_id', 'snapshot', 'total_cents', 'cost_cents', 'invoice_code', 'pay_due', 'approved_at', 'paid_at', 'payments'])->map(fn (PartnerBooking $booking): array => [...$booking->toArray(), 'payments' => collect($booking->payments ?? [])->map(fn (array $payment): array => Arr::except($payment, ['receipt_path']))->all(), 'received_cents' => $booking->receivedCents(), 'remaining_cents' => max(0, $booking->total_cents - $booking->receivedCents())]) : [],
             'today' => now()->toDateString(), 'selectedVendorId' => $request->filled('vendor') ? $request->integer('vendor') : null,
         ]);
     }
@@ -87,6 +95,7 @@ class AccountingController extends Controller
             DB::transaction(function () use ($data, $request): void {
                 if (! empty($data['trip_id'])) {
                     $trip = Trip::lockForUpdate()->findOrFail($data['trip_id']);
+                    abort_if($request->user()->workflowRole() === 'rep' && $trip->owner_id !== $request->user()->id, 404);
                     abort_unless($trip->order_code && $trip->stage !== 'completed', 409);
                     $data['category'] = 'Trip extra';
                     if (! empty($data['vendor'])) {
@@ -122,9 +131,12 @@ class AccountingController extends Controller
         return back();
     }
 
-    public function receipt(CompanyExpense $expense): StreamedResponse
+    public function receipt(Request $request, CompanyExpense $expense): StreamedResponse
     {
         Gate::authorize('accounting.expenses.download_receipt');
+        if ($expense->trip_id && $request->user()->workflowRole() === 'rep') {
+            abort_unless(Trip::whereKey($expense->trip_id)->where('owner_id', $request->user()->id)->exists(), 404);
+        }
         abort_unless($expense->receipt_path && Storage::disk('local')->exists($expense->receipt_path), 404);
 
         return Storage::disk('local')->download($expense->receipt_path, $expense->receipt_name);

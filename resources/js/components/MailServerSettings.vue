@@ -14,7 +14,11 @@ export type MailSettings = {
     has_password: boolean;
     version: number;
 };
-const props = defineProps<{ settings: MailSettings; canEdit: boolean }>();
+const props = defineProps<{
+    settings: MailSettings;
+    canEdit: boolean;
+    canTest: boolean;
+}>();
 const emit = defineEmits<{ dirty: [value: boolean] }>();
 const saved = ref({ ...props.settings });
 const form = reactive({
@@ -44,7 +48,8 @@ function reset() {
     notice.value = '';
 }
 async function submit(kind: 'save' | 'test') {
-    if (busy.value || !props.canEdit) return;
+    if (busy.value || (kind === 'save' ? !props.canEdit : !props.canTest))
+        return;
     busy.value = kind;
     errors.value = {};
     notice.value = '';
@@ -220,7 +225,7 @@ async function submit(kind: 'save' | 'test') {
                     {{ busy === 'save' ? 'Saving…' : 'Save mail settings' }}
                 </button>
             </div>
-            <div class="test-panel">
+            <div v-if="canTest" class="test-panel">
                 <h3>Send a test email</h3>
                 <p class="help">
                     Uses the saved SMTP settings. Save any changes before
@@ -232,17 +237,13 @@ async function submit(kind: 'save' | 'test') {
                         type="email"
                         placeholder="Recipient email address"
                         aria-label="Test recipient email"
-                        :disabled="!canEdit || !!busy"
+                        :disabled="!!busy"
                     />
                     <button
                         type="button"
                         class="flow-button"
                         :disabled="
-                            !canEdit ||
-                            !!busy ||
-                            dirty ||
-                            !saved.enabled ||
-                            !recipient
+                            !!busy || dirty || !saved.enabled || !recipient
                         "
                         @click="submit('test')"
                     >

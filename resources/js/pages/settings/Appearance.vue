@@ -1,8 +1,14 @@
 <script setup lang="ts">
-import { Head } from '@inertiajs/vue3';
+import { Head, usePage } from '@inertiajs/vue3';
 import AppearanceTabs from '@/components/AppearanceTabs.vue';
 import Heading from '@/components/Heading.vue';
 import { edit } from '@/routes/appearance';
+
+const page = usePage();
+const canUpdate = () =>
+    (page.props.flow as { permissions: string[] }).permissions.includes(
+        'account.appearance.update',
+    );
 
 defineOptions({
     layout: {
@@ -27,6 +33,6 @@ defineOptions({
             title="Appearance settings"
             description="Update the appearance settings for your account"
         />
-        <AppearanceTabs />
+        <AppearanceTabs v-if="canUpdate()" />
     </div>
 </template>

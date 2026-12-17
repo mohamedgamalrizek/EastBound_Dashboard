@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { Form, Head } from '@inertiajs/vue3';
+import { Form, Head, usePage } from '@inertiajs/vue3';
 import SecurityController from '@/actions/App/Http/Controllers/Settings/SecurityController';
 import Heading from '@/components/Heading.vue';
 import InputError from '@/components/InputError.vue';
 import PasswordInput from '@/components/PasswordInput.vue';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import { computed } from 'vue';
 import { edit } from '@/routes/security';
 import type { Props as ManagePasskeysProps } from '@/components/ManagePasskeys.vue';
 import ManagePasskeys from '@/components/ManagePasskeys.vue';
@@ -19,6 +20,12 @@ type Props = {
     ManageTwoFactorProps;
 
 const props = defineProps<Props>();
+const page = usePage();
+const canUpdate = computed(() =>
+    (page.props.flow as { permissions: string[] }).permissions.includes(
+        'account.security.update',
+    ),
+);
 
 defineOptions({
     layout: {
@@ -37,7 +44,7 @@ defineOptions({
 
     <h1 class="sr-only">Security settings</h1>
 
-    <div class="space-y-6">
+    <div v-if="canUpdate" class="space-y-6">
         <Heading
             variant="small"
             title="Update password"
@@ -108,12 +115,14 @@ defineOptions({
     </div>
 
     <ManageTwoFactor
+        v-if="canUpdate"
         :canManageTwoFactor="canManageTwoFactor"
         :requiresConfirmation="requiresConfirmation"
         :twoFactorEnabled="twoFactorEnabled"
     />
 
     <ManagePasskeys
+        v-if="canUpdate"
         :canManagePasskeys="canManagePasskeys"
         :passkeys="passkeys"
     />

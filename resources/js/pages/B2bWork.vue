@@ -36,9 +36,12 @@ const props = defineProps<{
     salesPeople: { id: number; name: string }[];
 }>();
 const page = usePage();
-const role = String(page.props.auth.user.role);
-const canAssign = ['b2bmanager', 'gm'].includes(role),
-    canConfirm = ['reservation', 'gm'].includes(role);
+const can = (key: string) =>
+    (page.props.flow as { permissions: string[] }).permissions.includes(key);
+const canAssign = computed(() => can('b2b.overview.assign'));
+const canConfirm = computed(
+    () => can('b2b.reservation.confirm') || can('b2b.reservation.reject'),
+);
 const tab = ref(props.view === 'reservation' ? 'Reservation' : 'All'),
     query = ref(''),
     owner = ref('All');
@@ -229,12 +232,14 @@ function open(b: Booking, mode: 'details' | 'letter' | 'invoice' = 'details') {
                                 />
                                 <div class="filters">
                                     <button
+                                        v-if="can('b2b.reservation.confirm')"
                                         class="flow-button primary"
                                         :disabled="form.processing"
                                         @click="act(b, 'confirm')"
                                     >
                                         ✓ Available — confirm</button
                                     ><button
+                                        v-if="can('b2b.reservation.reject')"
                                         class="flow-button"
                                         :disabled="form.processing"
                                         @click="act(b, 'unavailable')"

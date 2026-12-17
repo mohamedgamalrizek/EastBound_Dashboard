@@ -147,13 +147,20 @@ const groups = [
     },
 ];
 const can = (permission: string) => flow.value.permissions.includes(permission);
-const menu = computed(() => groups
-    .map((group) => ({
-        ...group,
-        items: group.items.filter(([, permission]) => can(permission)
-            && (permission.startsWith('partner.') ? user.value.role === 'b2b' : user.value.role !== 'b2b')),
-    }))
-    .filter((group) => group.items.length));
+const menu = computed(() =>
+    groups
+        .map((group) => ({
+            ...group,
+            items: group.items.filter(
+                ([, permission]) =>
+                    can(permission) &&
+                    (permission.startsWith('partner.')
+                        ? user.value.role === 'b2b'
+                        : user.value.role !== 'b2b'),
+            ),
+        }))
+        .filter((group) => group.items.length),
+);
 </script>
 <template>
     <div class="flow-shell">
@@ -179,7 +186,17 @@ const menu = computed(() => groups
                     ><small>{{ page.props.system.tagline }}</small>
                 </div>
             </div>
-            <div v-if="can('dashboard.view') || can('notifications.view') || can('insights.profile.view') || can('insights.requests.view')" class="flow-section">Dashboard</div>
+            <div
+                v-if="
+                    can('dashboard.view') ||
+                    can('notifications.view') ||
+                    can('insights.profile.view') ||
+                    can('insights.requests.view')
+                "
+                class="flow-section"
+            >
+                Dashboard
+            </div>
             <Link
                 v-if="can('notifications.view')"
                 :href="notificationsIndex()"
@@ -225,7 +242,10 @@ const menu = computed(() => groups
                 }"
                 ><FlowIcon name="clip" />All Requests</Link
             >
-            <template v-if="can('insights.company.view') || can('insights.sales.view')"
+            <template
+                v-if="
+                    can('insights.company.view') || can('insights.sales.view')
+                "
                 ><div class="flow-section">Analytics</div>
                 <Link
                     v-if="can('insights.company.view')"
@@ -340,8 +360,7 @@ const menu = computed(() => groups
                     ><FlowIcon name="lock" />Roles &amp; Permissions</Link
                 ></template
             >
-            <template
-                v-if="can('website.view') || can('system.view')"
+            <template v-if="can('website.view') || can('system.view')"
                 ><div class="flow-section">Settings</div>
                 <Link
                     v-if="can('website.view')"

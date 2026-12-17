@@ -88,6 +88,16 @@ it('stores supplied dates independently and uses a duration without both dates',
     expect(Trip::latest('id')->first()->arrival)->toBe('2027-02-01');
 });
 
+it('accepts a duration below two days when trip dates are incomplete', function (int $duration) {
+    $this->withHeader('X-App-Key', configureLeadApiKey())
+        ->postJson(route('api.v1.leads.store'), ['duration' => $duration])
+        ->assertCreated()
+        ->assertJsonPath('data.duration', $duration)
+        ->assertJsonPath('data.nights', 0);
+
+    expect(Trip::sole()->requested_duration)->toBe($duration);
+})->with([0, 1]);
+
 it('handles optional fields and computes the duration when omitted', function () {
     $body = array_diff_key(leadApiPayload(), array_flip(['duration', 'children', 'budget', 'value', 'campaign_source', 'created_at', 'comments']));
     $this->withHeader('X-App-Key', configureLeadApiKey())->postJson(route('api.v1.leads.store'), $body)->assertCreated()->assertJsonPath('data.duration', 7);

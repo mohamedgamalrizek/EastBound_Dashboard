@@ -205,7 +205,11 @@ const editable = computed(
         can('trips.quotations.update') &&
         ['new', 'quotation', 'changes'].includes(props.trip.stage),
 );
-const requirementsEditable = computed(() => can('trips.file.update') && ['new', 'quotation', 'changes'].includes(props.trip.stage));
+const requirementsEditable = computed(
+    () =>
+        can('trips.file.update') &&
+        ['new', 'quotation', 'changes'].includes(props.trip.stage),
+);
 const program = useForm({
     action: 'save',
     price_cents: props.trip.price_cents,
@@ -314,16 +318,11 @@ function useTemplate(template: (typeof props.templates)[number]) {
         Math.round((Date.parse(date) - Date.parse(originalStart)) / 86400000);
     program.program = copyTripProgram(template.program).map((line) => ({
         ...line,
-        date: new Date(
-            Date.parse(arrival) + dayOffset(line.date) * 86400000,
-        )
+        date: new Date(Date.parse(arrival) + dayOffset(line.date) * 86400000)
             .toISOString()
             .slice(0, 10),
         end: line.end
-            ? new Date(
-                  Date.parse(arrival) +
-                      dayOffset(line.end) * 86400000,
-              )
+            ? new Date(Date.parse(arrival) + dayOffset(line.end) * 86400000)
                   .toISOString()
                   .slice(0, 10)
             : '',
@@ -367,7 +366,9 @@ const nights = computed(
         millisecondsPerDay,
 );
 const itinerary = computed(() =>
-    requirementsEditable.value ? requirements.itinerary : (props.trip.itinerary ?? []),
+    requirementsEditable.value
+        ? requirements.itinerary
+        : (props.trip.itinerary ?? []),
 );
 function dateAfter(date: string | null, days: number): string {
     const timestamp = Date.parse(date ?? '') + days * millisecondsPerDay;
@@ -757,14 +758,17 @@ const printDocument = () => window.print();
                             v-if="requirementsEditable"
                             v-model="requirements.destination"
                         >
-                            <option value="" disabled>Choose a destination</option>
+                            <option value="" disabled>
+                                Choose a destination
+                            </option>
                             <option>Egypt — Cairo &amp; Luxor</option>
                             <option>Jordan — Amman &amp; Petra</option>
                             <option>Egypt + Jordan (combined)</option>
                             <option>Saudi — AlUla &amp; Riyadh</option>
                             <option
                                 v-if="
-                                    requirements.destination && ![
+                                    requirements.destination &&
+                                    ![
                                         'Egypt — Cairo & Luxor',
                                         'Jordan — Amman & Petra',
                                         'Egypt + Jordan (combined)',
@@ -789,7 +793,10 @@ const printDocument = () => window.print();
                         /><b v-else>{{ trip.departure || '—' }}</b></label
                     ><label
                         >Duration
-                        <span v-if="requirementsEditable" class="duration-input">
+                        <span
+                            v-if="requirementsEditable"
+                            class="duration-input"
+                        >
                             <input
                                 type="number"
                                 min="1"
@@ -801,9 +808,7 @@ const printDocument = () => window.print();
                                 >nights
                                 <span class="flow-muted"
                                     >=
-                                    {{
-                                        nights > 0 ? nights + 1 : '—'
-                                    }}
+                                    {{ nights > 0 ? nights + 1 : '—' }}
                                     days</span
                                 ></span
                             >
@@ -824,7 +829,11 @@ const printDocument = () => window.print();
                     ><label
                         >Trip price — what the client pays
                         <b class="requirements-price">{{
-                            (requirementsEditable ? program.price_cents : trip.price_cents)
+                            (
+                                requirementsEditable
+                                    ? program.price_cents
+                                    : trip.price_cents
+                            )
                                 ? money(
                                       requirementsEditable
                                           ? program.price_cents
@@ -1016,9 +1025,15 @@ const printDocument = () => window.print();
             :trip-id="trip.id"
             :departure="trip.departure ?? ''"
             :travelers="trip.travelers || []"
-            :editable="can('trips.file.edit_travelers') && trip.stage !== 'completed'"
-            :can-verify="can('trips.file.verify_traveler') && trip.stage !== 'completed'"
-            :can-upload="can('trips.file.upload_passport') && trip.stage !== 'completed'"
+            :editable="
+                can('trips.file.edit_travelers') && trip.stage !== 'completed'
+            "
+            :can-verify="
+                can('trips.file.verify_traveler') && trip.stage !== 'completed'
+            "
+            :can-upload="
+                can('trips.file.upload_passport') && trip.stage !== 'completed'
+            "
             :can-download="can('trips.file.download_passport')"
         />
         <section class="flow-card">
@@ -1555,7 +1570,10 @@ const printDocument = () => window.print();
                         Save program
                     </button>
                     <button
-                        v-if="can('trips.quotations.submit') && ['quotation', 'changes'].includes(trip.stage)"
+                        v-if="
+                            can('trips.quotations.submit') &&
+                            ['quotation', 'changes'].includes(trip.stage)
+                        "
                         class="flow-button primary"
                         :disabled="
                             action.processing ||
@@ -1570,7 +1588,24 @@ const printDocument = () => window.print();
                 </div>
                 <div
                     v-else-if="
-                        trip.stage === 'pending_approval' && (can('trips.approvals.approve') || can('trips.approvals.return'))
+                        can('trips.quotations.submit') &&
+                        ['quotation', 'changes'].includes(trip.stage)
+                    "
+                    class="sales-actions"
+                >
+                    <button
+                        class="flow-button primary"
+                        :disabled="action.processing"
+                        @click="run('submit')"
+                    >
+                        Submit to Sales Manager
+                    </button>
+                </div>
+                <div
+                    v-else-if="
+                        trip.stage === 'pending_approval' &&
+                        (can('trips.approvals.approve') ||
+                            can('trips.approvals.return'))
                     "
                     class="sales-actions"
                 >
@@ -1579,14 +1614,16 @@ const printDocument = () => window.print();
                         placeholder="Note (required to send it back)"
                         aria-label="Review note"
                     />
-                    <button v-if="can('trips.approvals.return')"
+                    <button
+                        v-if="can('trips.approvals.return')"
                         class="flow-button"
                         :disabled="action.processing || !reviewNote.trim()"
                         @click="run('return')"
                     >
                         Return to Sales
                     </button>
-                    <button v-if="can('trips.approvals.approve')"
+                    <button
+                        v-if="can('trips.approvals.approve')"
                         class="flow-button button-green"
                         :disabled="action.processing"
                         @click="run('approve')"
@@ -1611,14 +1648,18 @@ const printDocument = () => window.print();
                     "
                     class="sales-actions"
                 >
-                    <button v-if="can('trips.quotations.export')" 
+                    <button
+                        v-if="can('trips.quotations.export')"
                         class="flow-button"
                         @click="openDocument('quotation')"
                     >
                         Export quotation
                     </button>
                     <button
-                        v-if="can('trips.quotations.accept') && trip.stage === 'approved'"
+                        v-if="
+                            can('trips.quotations.accept') &&
+                            trip.stage === 'approved'
+                        "
                         class="flow-button primary"
                         :disabled="action.processing"
                         @click="run('accept')"
@@ -1627,7 +1668,13 @@ const printDocument = () => window.print();
                     </button>
                 </div>
             </div>
-            <div v-if="editable" class="trip-total template-footer">
+            <div
+                v-if="
+                    can('trips.quotations.create_template') &&
+                    ['new', 'quotation', 'changes'].includes(trip.stage)
+                "
+                class="trip-total template-footer"
+            >
                 <p class="flow-muted trip-small">
                     Built your own program? Save it to reuse from Quick
                     templates.
@@ -1638,7 +1685,8 @@ const printDocument = () => window.print();
                         placeholder="Program name, e.g. Nile Honeymoon 6D"
                         aria-label="Program name"
                     />
-                    <button v-if="can('trips.quotations.create_template')" 
+                    <button
+                        v-if="can('trips.quotations.create_template')"
                         type="button"
                         class="flow-button"
                         :disabled="
@@ -1724,7 +1772,10 @@ const printDocument = () => window.print();
                             <td>{{ p.due }}</td>
                             <td>
                                 <a
-                                    v-if="p.has_proof && can('trips.payments.download_proof')"
+                                    v-if="
+                                        p.has_proof &&
+                                        can('trips.payments.download_proof')
+                                    "
                                     :href="
                                         proof.url({ trip: trip.id, payment: i })
                                     "
@@ -1752,7 +1803,12 @@ const printDocument = () => window.print();
                                 >
                             </td>
                             <td class="no-print">
-                                <div v-if="can('trips.payments.upload') && p.status === 'due'">
+                                <div
+                                    v-if="
+                                        can('trips.payments.upload') &&
+                                        p.status === 'due'
+                                    "
+                                >
                                     <input
                                         type="file"
                                         accept=".pdf,.png,.jpg,.jpeg"
@@ -1774,19 +1830,27 @@ const printDocument = () => window.print();
                                 </div>
                                 <div
                                     v-if="
-                                        (can('trips.payments.confirm') || (p.status === 'uploaded' && can('trips.payments.reject'))) &&
+                                        (can('trips.payments.confirm') ||
+                                            (p.status === 'uploaded' &&
+                                                can(
+                                                    'trips.payments.reject',
+                                                ))) &&
                                         ['due', 'uploaded'].includes(p.status)
                                     "
                                     class="sales-actions"
                                 >
-                                    <button v-if="can('trips.payments.confirm')" 
+                                    <button
+                                        v-if="can('trips.payments.confirm')"
                                         class="flow-button primary"
                                         :disabled="action.processing"
                                         @click="run('confirm', i)"
                                     >
                                         ✓ Done</button
                                     ><button
-                                        v-if="p.status === 'uploaded' && can('trips.payments.reject')"
+                                        v-if="
+                                            p.status === 'uploaded' &&
+                                            can('trips.payments.reject')
+                                        "
                                         class="flow-button"
                                         :disabled="action.processing"
                                         @click="run('reject', i)"
@@ -1937,7 +2001,12 @@ const printDocument = () => window.print();
                             <th>Confirmation no.</th>
                             <th v-if="can('seeCost')">Pay vendor by</th>
                             <th>Status</th>
-                            <th v-if="can('trips.reservations.book') || can('accounting.bills.pay')"></th>
+                            <th
+                                v-if="
+                                    can('trips.reservations.book') ||
+                                    can('accounting.bills.update')
+                                "
+                            ></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -1995,7 +2064,12 @@ const printDocument = () => window.print();
                                         }}</span
                                     >
                                 </td>
-                                <td v-if="can('trips.reservations.book') || can('accounting.bills.pay')">
+                                <td
+                                    v-if="
+                                        can('trips.reservations.book') ||
+                                        can('accounting.bills.update')
+                                    "
+                                >
                                     <button
                                         v-if="
                                             can('trips.reservations.book') &&
@@ -2010,7 +2084,7 @@ const printDocument = () => window.print();
                                     </button>
                                     <button
                                         v-if="
-                                            can('accounting.bills.pay') &&
+                                            can('accounting.bills.update') &&
                                             ['sales_order', 'booked'].includes(
                                                 trip.stage,
                                             ) &&
@@ -2125,7 +2199,10 @@ const printDocument = () => window.print();
                     </button>
                 </form>
                 <form
-                    v-if="can('accounting.bills.update') && schedule.installments.length"
+                    v-if="
+                        can('accounting.bills.update') &&
+                        schedule.installments.length
+                    "
                     @submit.prevent="
                         schedule.post(update.url(trip.id), {
                             preserveScroll: true,
@@ -2233,7 +2310,9 @@ const printDocument = () => window.print();
                     everything and every service is booked.</span
                 >
                 <button
-                    v-if="trip.confirmation_ready && can('trips.confirmed.export')"
+                    v-if="
+                        trip.confirmation_ready && can('trips.confirmed.export')
+                    "
                     class="flow-button primary"
                     @click="openDocument('confirmation')"
                 >
@@ -2334,9 +2413,7 @@ const printDocument = () => window.print();
                     >
                     <small
                         >${{ (trip.price_cents / 100).toLocaleString() }} trip
-                        price − ${{
-                            (bookedCostsCents / 100).toLocaleString()
-                        }}
+                        price − ${{ (bookedCostsCents / 100).toLocaleString() }}
                         booked services ·
                         {{
                             trip.price_cents
@@ -2649,7 +2726,9 @@ const printDocument = () => window.print();
                 </div>
                 <template
                     v-if="
-                        can('trips.lost.mark_lost') && followupOpen && !trip.order_code
+                        can('trips.lost.mark_lost') &&
+                        followupOpen &&
+                        !trip.order_code
                     "
                 >
                     <button

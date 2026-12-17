@@ -68,7 +68,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('trips/{trip}/proof/{payment}', [TripController::class, 'proof'])->name('trips.proof');
     Route::get('website-studio', [WebsiteStudioController::class, 'index'])->name('website-studio.index');
     Route::post('website-studio', [WebsiteStudioController::class, 'save'])->name('website-studio.save');
-    Route::get('dashboard', DashboardController::class)->middleware('can:dashboard.view')->name('dashboard');
+    Route::patch('website-studio/{entry}/publication', [WebsiteStudioController::class, 'publication'])->name('website-studio.publication');
+    Route::get('dashboard', DashboardController::class)->name('dashboard');
     Route::post('system-settings/mail', [MailSettingController::class, 'update'])->middleware('throttle:mail-settings')->name('system-settings.mail.update');
     Route::post('system-settings/mail/test', [MailSettingController::class, 'test'])->middleware('throttle:mail-test')->name('system-settings.mail.test');
     Route::post('system-settings/lead-api-key', [SystemSettingController::class, 'leadApiKey'])->middleware('throttle:10,1')->name('system-settings.lead-api-key');

@@ -24,6 +24,8 @@ const props = defineProps<{
     roles: Role[];
     matrix: Record<string, Row[]>;
     protectedPermissions: string[];
+    creatorScope: string;
+    availableScopes: Record<string, string>;
 }>();
 const page = usePage();
 const permissions = computed(
@@ -37,7 +39,7 @@ const matrixQuery = ref('');
 const activeGroup = ref('');
 const selectedOnly = ref(false);
 const deleteDialog = ref<HTMLDialogElement | null>(null);
-const deleteForm = useForm({});
+const deleteForm = useForm<{ role?: string }>({});
 const selected = computed(() =>
     props.roles.find((role) => role.id === selectedId.value),
 );
@@ -54,6 +56,7 @@ const visibleRoles = computed(() => {
 const form = useForm({
     name: '',
     description: '',
+    profile: props.creatorScope,
     read_only: false,
     matrix_permissions: [] as string[],
     version: undefined as number | undefined,
@@ -64,8 +67,8 @@ const editAllowed = computed(() =>
         : can('roles.update') && Boolean(selected.value?.canManage),
 );
 const protectedKeys = computed(() =>
-    selected.value?.key === 'gm' ||
-    selected.value?.key === page.props.auth.user.role_key
+    (!creating.value && selected.value?.key === 'gm') ||
+    (!creating.value && selected.value?.key === page.props.auth.user.role_key)
         ? new Set(
               props.protectedPermissions.filter((key) =>
                   selected.value?.grants.includes(key),
@@ -74,7 +77,9 @@ const protectedKeys = computed(() =>
         : new Set<string>(),
 );
 const readOnlyLocked = computed(
-    () => selected.value?.profile === 'ceo' || protectedKeys.value.size > 0,
+    () =>
+        (!creating.value && selected.value?.profile === 'ceo') ||
+        protectedKeys.value.size > 0,
 );
 const selectedKeys = computed(() => new Set(form.matrix_permissions));
 
@@ -82,6 +87,7 @@ function resetEditor(role?: Role) {
     form.defaults({
         name: role?.name || '',
         description: role?.description || '',
+        profile: role?.profile || props.creatorScope,
         read_only: role?.read_only ?? false,
         matrix_permissions: [...(role?.grants ?? [])],
         version: role?.version,
@@ -116,16 +122,27 @@ function readOnlyChanged() {
             .map((action) => action.key);
     }
 }
+function inScope(action: Action) {
+    return form.profile === 'b2b'
+        ? /^(partner\.|account\.|dashboard\.view$|notifications\.)/.test(
+              action.key,
+          )
+        : !action.key.startsWith('partner.');
+}
+function scopeChanged() {
+    form.matrix_permissions = knownActions
+        .filter(
+            (action) => selectedKeys.value.has(action.key) && inScope(action),
+        )
+        .map((action) => action.key);
+}
 function blocked(action: Action) {
     return (
         !editAllowed.value ||
         (form.read_only && !action.read) ||
         protectedKeys.value.has(action.key) ||
         (!can(action.key) && page.props.auth.user.role_key !== 'gm') ||
-        (selected.value?.profile === 'b2b' &&
-            !/^(partner\.|account\.|dashboard\.view$|notifications\.)/.test(
-                action.key,
-            ))
+        !inScope(action)
     );
 }
 function toggle(actions: Action[]) {
@@ -339,6 +356,22 @@ function removeRole() {
                             placeholder="What this role is responsible for"
                             :readonly="!editAllowed"
                     /></label>
+                    <label
+                        v-if="
+                            creating && Object.keys(availableScopes).length > 1
+                        "
+                    >
+                        Records visible
+                        <select v-model="form.profile" @change="scopeChanged">
+                            <option
+                                v-for="(label, value) in availableScopes"
+                                :key="value"
+                                :value="value"
+                            >
+                                {{ label }}
+                            </option>
+                        </select>
+                    </label>
                     <label class="access-check"
                         ><input
                             v-model="form.read_only"

@@ -2,6 +2,7 @@
 import CompanyDocumentHeader from '@/components/CompanyDocumentHeader.vue';
 import CompanyDocumentFooter from '@/components/CompanyDocumentFooter.vue';
 import { computed } from 'vue';
+import { usePage } from '@inertiajs/vue3';
 import { money } from '@/lib/accounting';
 import { receipt, travelerCopy } from '@/routes/b2b';
 export type BookingDocumentData = {
@@ -65,6 +66,15 @@ const props = defineProps<{
     booking: BookingDocumentData;
     mode?: 'details' | 'letter' | 'invoice';
 }>();
+const page = usePage();
+const can = (key: string) =>
+    (page.props.flow as { permissions: string[] }).permissions.includes(key);
+const partner = computed(() => page.props.auth.user.role === 'b2b');
+const canExport = computed(() =>
+    partner.value
+        ? can('partner.bookings.export')
+        : can(`b2b.${String(page.props.view)}.export`),
+);
 const emit = defineEmits<{ close: [] }>();
 const checkout = computed(() =>
     new Date(
@@ -99,7 +109,11 @@ const print = () => window.print();
                               ? 'B2B invoice'
                               : 'Booking details'
                     }}</b
-                    ><button class="flow-button" @click="print">
+                    ><button
+                        v-if="canExport"
+                        class="flow-button"
+                        @click="print"
+                    >
                         Print / Save PDF</button
                     ><button class="flow-button" @click="emit('close')">
                         Close
@@ -239,7 +253,14 @@ const print = () => window.print();
                                     <td>{{ t.id_number || '—' }}</td>
                                     <td v-if="mode !== 'letter'">
                                         <a
-                                            v-if="t.copy_name"
+                                            v-if="
+                                                t.copy_name &&
+                                                can(
+                                                    partner
+                                                        ? 'partner.bookings.download_traveler'
+                                                        : 'b2b.bookings.download_traveler',
+                                                )
+                                            "
                                             :href="
                                                 travelerCopy.url({
                                                     booking: booking.id,
@@ -307,6 +328,13 @@ const print = () => window.print();
                                         <td>{{ p.reference || '—' }}</td>
                                         <td>
                                             <a
+                                                v-if="
+                                                    can(
+                                                        partner
+                                                            ? 'partner.bookings.download_receipt'
+                                                            : 'b2b.collections.download_receipt',
+                                                    )
+                                                "
                                                 :href="
                                                     receipt.url({
                                                         booking: booking.id,

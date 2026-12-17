@@ -12,7 +12,10 @@ class AccessMatrix
 
     public static function rows(): array
     {
-        $rows = [];
+        static $rows = [];
+        if ($rows !== []) {
+            return $rows;
+        }
         foreach (config('access') as $group => $resources) {
             foreach ($resources as $resource => [$label, $operations]) {
                 $actions = [];
@@ -33,18 +36,24 @@ class AccessMatrix
 
     public static function permissions(): array
     {
-        return array_column(self::actions(), 'key');
+        static $permissions;
+
+        return $permissions ??= array_column(self::actions(), 'key');
     }
 
     public static function readPermissions(): array
     {
-        return array_column(array_filter(self::actions(), fn (array $action): bool => $action['read']), 'key');
+        static $permissions;
+
+        return $permissions ??= array_column(array_filter(self::actions(), fn (array $action): bool => $action['read']), 'key');
     }
 
     public static function grants(AccessRole $role): array
     {
         if ($role->matrix_permissions !== null) {
-            return array_values(array_intersect($role->matrix_permissions, $role->read_only ? self::readPermissions() : self::permissions()));
+            $available = $role->read_only ? self::readPermissions() : self::permissions();
+
+            return array_values(array_filter(array_intersect($role->matrix_permissions, $available), fn (string $key): bool => self::allowsScope($role->profile, $key)));
         }
 
         $legacy = $role->permissions;
@@ -57,7 +66,7 @@ class AccessMatrix
             $default = $action['legacy'];
             if (is_array($default)) {
                 foreach ($default as $condition) {
-                    if ($condition === $role->profile || (str_starts_with($condition, '@') && in_array(substr($condition, 1), $legacy, true))) {
+                    if (self::matchesLegacy($condition, $role->profile, $legacy)) {
                         return true;
                     }
                 }
@@ -69,6 +78,16 @@ class AccessMatrix
         }), 'key');
     }
 
+    public static function allowsScope(string $profile, string $permission): bool
+    {
+        if ($profile !== 'b2b') {
+            return ! str_starts_with($permission, 'partner.');
+        }
+
+        return $permission === 'dashboard.view'
+            || Str::startsWith($permission, ['partner.', 'account.', 'notifications.']);
+    }
+
     public static function legacyAliases(array $grants): array
     {
         return array_keys(array_filter([
@@ -76,6 +95,33 @@ class AccessMatrix
             'seePlan' => in_array('trips.payments.view_plan', $grants, true),
             'seeAcc' => in_array('trips.file.view_accounting', $grants, true),
         ]));
+    }
+
+    public static function landing(User $user): ?string
+    {
+        $direct = [
+            'roles' => 'roles.index', 'users' => 'users.index', 'hotels' => 'hotels.index',
+            'website' => 'website-studio.index', 'system' => 'system-settings.index', 'notifications' => 'notifications.index',
+            'flow' => 'flow', 'account.profile' => 'profile.edit', 'account.appearance' => 'appearance.edit', 'account.security' => 'security.edit',
+        ];
+        $grants = $user->accessPermissions();
+        foreach (self::rows() as $rows) {
+            foreach ($rows as $row) {
+                $resource = $row['key'];
+                if (! in_array($resource.'.view', $grants, true)) {
+                    continue;
+                }
+                if (isset($direct[$resource])) {
+                    return route($direct[$resource]);
+                }
+                [$area, $view] = array_pad(explode('.', $resource, 2), 2, null);
+                if ($view && $resource !== 'trips.file' && in_array($area, ['insights', 'trips', 'accounting', 'partner', 'b2b'], true)) {
+                    return route(($area === 'partner' ? 'b2b' : $area).'.index', ['view' => $view]);
+                }
+            }
+        }
+
+        return null;
     }
 
     public static function canManage(User $actor, AccessRole $target): bool
@@ -86,6 +132,17 @@ class AccessMatrix
 
         return ($actor->workflowRole() === 'gm' || $actor->workflowRole() === $target->profile)
             && ! array_diff(self::grants($target), $actor->accessPermissions());
+    }
+
+    private static function matchesLegacy(string $condition, string $profile, array $permissions): bool
+    {
+        foreach (explode('&', $condition) as $term) {
+            if (str_starts_with($term, '@') ? ! in_array(substr($term, 1), $permissions, true) : $term !== $profile) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static function actions(): array

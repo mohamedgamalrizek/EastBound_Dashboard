@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\AccessMatrix;
 use App\Models\AccessRole;
 use App\Models\PartnerBooking;
 use App\Models\Trip;
@@ -15,18 +16,25 @@ class DashboardController extends Controller
 {
     public function __invoke(Request $request): Response|RedirectResponse
     {
-        $role = $request->user()->workflowRole() === 'ceo' ? 'gm' : $request->user()->workflowRole();
-        if ($role === 'b2bmanager') {
+        $user = $request->user();
+        if (! $user->can('dashboard.view')) {
+            $landing = AccessMatrix::landing($user);
+            abort_unless($landing, 403, 'Your role has no pages assigned.');
+
+            return redirect()->to($landing);
+        }
+        $role = $user->workflowRole() === 'ceo' ? 'gm' : $user->workflowRole();
+        if ($role === 'b2bmanager' && $user->can('b2b.overview.view')) {
             return to_route('b2b.index', ['view' => 'overview']);
         }
-        if ($role === 'b2b') {
+        if ($role === 'b2b' && $user->can('partner.packages.view')) {
             return to_route('b2b.index', ['view' => 'packages']);
         }
         $query = Trip::with('owner:id,name');
         if ($role === 'rep') {
             $query->where('owner_id', $request->user()->id);
         }
-        if ($role === 'b2bsales') {
+        if (in_array($role, ['b2bsales', 'b2b'], true)) {
             $query->whereRaw('1=0');
         }
         $trips = $query->get();
@@ -132,12 +140,35 @@ class DashboardController extends Controller
             }
         }
         $pipeline = [];
-        if ($role === 'gm') {
+        if ($user->can('dashboard.view_pipeline')) {
             foreach (['new' => 'New', 'quotation' => 'Program Draft', 'changes' => 'Returned to Sales', 'pending_approval' => 'Pending Approval', 'approved' => 'Approved', 'accepted' => 'Awaiting Down Payment', 'sales_order' => 'Sales Order', 'booked' => 'Reserved', 'completed' => 'Confirmed Trip'] as $key => $label) {
                 $pipeline[] = ['key' => $key, 'label' => $label, 'count' => $trips->where('stage', $key)->count()];
             }
         }
 
-        return Inertia::render('Dashboard', ['tasks' => $tasks, 'pipeline' => $pipeline, 'metrics' => $role === 'gm' ? ['revenue' => $revenue, 'orders' => $orders, 'profit' => $costedSales - $cost, 'margin' => $costedSales ? round(($costedSales - $cost) / $costedSales * 100, 1) : 0, 'receivables' => $receivables, 'payables' => $payables, 'overdue' => $overdue] : null, 'reps' => $role === 'manager' ? User::whereIn('role', AccessRole::keysFor('rep'))->where('active', true)->get(['id', 'name', 'team']) : []]);
+        if ($user->accessRole->matrix_permissions !== null) {
+            $tripTasks = [
+                'Assign lead' => 'trips.assign.assign', 'Approval' => 'trips.approvals.view',
+                'Verify payment' => 'trips.payments.view', 'Payment due' => 'trips.payments.view_plan',
+                'Payment overdue' => 'trips.payments.view_plan', 'Ready to close' => 'trips.orders.close',
+                'Verify travelers' => 'trips.file.verify_traveler', 'Book services' => 'trips.reservations.view',
+                'Vendor overdue' => 'accounting.bills.view', 'Pay vendor' => 'accounting.bills.view',
+                'Low margin' => 'trips.file.view_costs',
+            ];
+            $b2bTasks = [
+                'B2B request' => 'b2b.bookings.view', 'B2B overdue' => 'b2b.collections.view',
+                'B2B collection' => 'b2b.collections.view', 'B2B availability check' => 'b2b.reservation.view',
+            ];
+            $tasks = array_values(array_filter($tasks, function (array $task) use ($user, $tripTasks, $b2bTasks): bool {
+                if ($task['id'] === null) {
+                    return isset($b2bTasks[$task['tag']]) && $user->can($b2bTasks[$task['tag']]);
+                }
+
+                return $user->can('trips.file.view')
+                    && (! isset($tripTasks[$task['tag']]) || $user->can($tripTasks[$task['tag']]));
+            }));
+        }
+
+        return Inertia::render('Dashboard', ['tasks' => $tasks, 'pipeline' => $pipeline, 'metrics' => $user->can('dashboard.view_financial') ? ['revenue' => $revenue, 'orders' => $orders, 'profit' => $costedSales - $cost, 'margin' => $costedSales ? round(($costedSales - $cost) / $costedSales * 100, 1) : 0, 'receivables' => $receivables, 'payables' => $payables, 'overdue' => $overdue] : null, 'reps' => $role === 'manager' && $user->can('trips.assign.assign') ? User::whereIn('role', AccessRole::keysFor('rep'))->where('active', true)->get(['id', 'name', 'team']) : []]);
     }
 }

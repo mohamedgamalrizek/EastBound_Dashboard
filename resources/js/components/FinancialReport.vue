@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePage } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import FlowDataTable from './FlowDataTable.vue';
 import {
@@ -198,6 +199,12 @@ const cashRows = computed(
             ],
         ] as [string, number][],
 );
+const page = usePage();
+const canExportReport = computed(() =>
+    (page.props.flow as { permissions: string[] }).permissions.includes(
+        'accounting.report.export',
+    ),
+);
 const report = ref<HTMLElement | null>(null);
 function download() {
     if (!report.value) return;
@@ -221,7 +228,11 @@ function download() {
     <div>
         <div class="sales-heading">
             <span></span
-            ><button class="flow-button primary" @click="download">
+            ><button
+                v-if="canExportReport"
+                class="flow-button primary"
+                @click="download"
+            >
                 Export report
             </button>
         </div>

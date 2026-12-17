@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { Link } from '@inertiajs/vue3';
+import { Link, usePage } from '@inertiajs/vue3';
+import { computed } from 'vue';
 import Heading from '@/components/Heading.vue';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -10,21 +11,32 @@ import { edit as editProfile } from '@/routes/profile';
 import { edit as editSecurity } from '@/routes/security';
 import type { NavItem } from '@/types';
 
-const sidebarNavItems: NavItem[] = [
+const page = usePage();
+const sidebarNavItems: (NavItem & { permission: string })[] = [
     {
         title: 'Profile',
+        permission: 'account.profile.view',
         href: editProfile(),
     },
     {
         title: 'Security',
+        permission: 'account.security.view',
         href: editSecurity(),
     },
     {
         title: 'Appearance',
+        permission: 'account.appearance.view',
         href: editAppearance(),
     },
 ];
 
+const visibleNav = computed(() =>
+    sidebarNavItems.filter((item) =>
+        (page.props.flow as { permissions: string[] }).permissions.includes(
+            item.permission,
+        ),
+    ),
+);
 const { isCurrentOrParentUrl } = useCurrentUrl();
 </script>
 
@@ -42,7 +54,7 @@ const { isCurrentOrParentUrl } = useCurrentUrl();
                     aria-label="Settings"
                 >
                     <Button
-                        v-for="item in sidebarNavItems"
+                        v-for="item in visibleNav"
                         :key="toUrl(item.href)"
                         variant="ghost"
                         :class="[

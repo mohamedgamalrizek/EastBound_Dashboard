@@ -17,7 +17,7 @@ class ApiLeadResource extends JsonResource
         return [
             'id' => $this->id, 'reference' => 'L-'.$this->id, 'stage' => $this->stage,
             'assignment_status' => $this->owner_id ? 'assigned' : 'waiting_for_assignment',
-            'duration' => $duration, 'nights' => $duration === null ? null : $duration - 1,
+            'duration' => $duration, 'nights' => $duration === null ? null : max(0, $duration - 1),
             'received_at' => $this->created_at->toIso8601String(), 'source_created_at' => $this->source_created_at,
         ];
     }

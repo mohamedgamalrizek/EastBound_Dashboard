@@ -16,6 +16,13 @@ use Inertia\Response;
 
 class RoleAccessController extends Controller
 {
+    private function availableScopes(Request $request): array
+    {
+        return $request->user()->workflowRole() === 'gm'
+            ? ['gm' => 'Internal records', 'rep' => 'Assigned leads', 'reservation' => 'Reservation records', 'b2b' => 'Own partner account']
+            : [$request->user()->workflowRole() => 'Current record scope'];
+    }
+
     public function index(Request $request): Response
     {
         Gate::authorize('roles.view');
@@ -25,6 +32,8 @@ class RoleAccessController extends Controller
                 ->map(fn (AccessRole $role): array => [...$role->toArray(), 'grants' => AccessMatrix::grants($role), 'canManage' => AccessMatrix::canManage($request->user(), $role)]),
             'matrix' => AccessMatrix::rows(),
             'protectedPermissions' => AccessMatrix::ADMINISTRATION,
+            'creatorScope' => $request->user()->workflowRole(),
+            'availableScopes' => $this->availableScopes($request),
         ]);
     }
 
@@ -44,7 +53,14 @@ class RoleAccessController extends Controller
         ]);
 
         if ($matrix) {
-            $data['profile'] = $role?->profile ?? $request->user()->workflowRole();
+            $profile = $role?->profile ?? ($data['profile'] ?? $request->user()->workflowRole());
+            if (! $role && ! array_key_exists($profile, $this->availableScopes($request))) {
+                throw ValidationException::withMessages(['profile' => 'Choose an available record scope.']);
+            }
+            $data['profile'] = $profile;
+            if (array_filter($data['matrix_permissions'], fn (string $key): bool => ! AccessMatrix::allowsScope($data['profile'], $key))) {
+                throw ValidationException::withMessages(['permissions' => 'These permissions belong to a different record scope.']);
+            }
             $data['permissions'] = [];
             if ($data['read_only']) {
                 $data['matrix_permissions'] = array_values(array_intersect($data['matrix_permissions'], AccessMatrix::readPermissions()));
@@ -100,7 +116,9 @@ class RoleAccessController extends Controller
             if ((int) ($data['version'] ?? 0) !== $locked->version) {
                 throw ValidationException::withMessages(['version' => 'This role changed since you opened it. Reload before saving.']);
             }
-            if ($request->user()->role === $locked->key && array_diff(AccessMatrix::ADMINISTRATION, AccessMatrix::grants((new AccessRole)->forceFill($data)))) {
+            abort_unless(AccessMatrix::canManage($request->user(), $locked), 403);
+            $required = array_intersect(AccessMatrix::ADMINISTRATION, AccessMatrix::grants($locked));
+            if ($request->user()->role === $locked->key && array_diff($required, AccessMatrix::grants((new AccessRole)->forceFill($data)))) {
                 throw ValidationException::withMessages(['permissions' => 'You cannot remove your own administration access.']);
             }
             $locked->forceFill([...$data, 'version' => $locked->version + 1])->save();

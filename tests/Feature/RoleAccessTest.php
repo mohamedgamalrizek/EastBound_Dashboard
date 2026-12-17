@@ -1,7 +1,10 @@
 <?php
 
 use App\Models\AccessRole;
+use App\Models\Hotel;
+use App\Models\Trip;
 use App\Models\User;
+use App\Models\WebsiteContent;
 use Inertia\Testing\AssertableInertia as Assert;
 
 it('creates a custom role and enforces its permissions for assigned users', function () {
@@ -47,4 +50,105 @@ it('preserves executive read-only mode and administrator access', function () {
     expect($user->can('manageUsers'))->toBeFalse()->and($user->can('seeCost'))->toBeTrue();
     $this->actingAs($user)->post(route('trips.store'), [])->assertForbidden();
     $this->post(route('logout'))->assertRedirect();
+});
+
+it('enforces the matrix independently of the role profile and opens the first allowed page after login', function () {
+    $admin = User::factory()->create(['role' => 'gm']);
+    $this->actingAs($admin)->post(route('roles.store'), [
+        'name' => 'Hotel reader', 'read_only' => false, 'matrix_permissions' => ['hotels.view'],
+    ])->assertSessionHasNoErrors();
+    $role = AccessRole::where('name', 'Hotel reader')->sole();
+    $reader = User::factory()->create(['role' => $role->key]);
+
+    $this->actingAs($reader)->get(route('dashboard'))->assertRedirect(route('hotels.index'));
+    $this->get(route('hotels.index'))->assertInertia(fn (Assert $page) => $page
+        ->where('flow.permissions', ['hotels.view']));
+    $this->get(route('trips.index'))->assertForbidden();
+    $this->get(route('website-studio.index'))->assertForbidden();
+    $this->get(route('roles.index'))->assertForbidden();
+    $this->post(route('hotels.store'), [])->assertForbidden();
+
+    $this->actingAs($admin)->put(route('roles.update', $role), [
+        'name' => $role->name, 'read_only' => false, 'version' => $role->version,
+        'matrix_permissions' => ['hotels.create'],
+    ])->assertSessionHasNoErrors();
+    $this->actingAs($reader->fresh())->get(route('hotels.index'))->assertForbidden();
+    $this->post(route('hotels.store'), [])->assertSessionHasErrors('name');
+});
+
+it('allows deleting a hotel independently from adding or editing one', function () {
+    $role = AccessRole::factory()->create(['profile' => 'gm', 'matrix_permissions' => ['hotels.view', 'hotels.delete']]);
+    $hotel = Hotel::factory()->create();
+
+    $this->actingAs(User::factory()->create(['role' => $role->key]));
+    $this->post(route('hotels.store'), [])->assertForbidden();
+    $this->post(route('hotels.store'), ['id' => $hotel->id])->assertForbidden();
+    $this->post(route('hotels.category', $hotel), ['name' => 'Upgrade'])->assertForbidden();
+    $this->delete(route('hotels.destroy', $hotel))->assertRedirect();
+    expect($hotel->fresh())->toBeNull();
+});
+
+it('preserves record ownership and applies read-only mode to matrix roles', function () {
+    $role = AccessRole::factory()->create([
+        'profile' => 'rep', 'read_only' => true,
+        'matrix_permissions' => ['trips.leads.view', 'trips.file.view', 'trips.quotations.update'],
+    ]);
+    $rep = User::factory()->create(['role' => $role->key]);
+    $own = Trip::factory()->create(['owner_id' => $rep->id]);
+    $other = Trip::factory()->create();
+
+    $this->actingAs($rep)->get(route('trips.index'))->assertInertia(fn (Assert $page) => $page
+        ->where('trips.total', 1)->missing('flow.permissions.2'));
+    $this->get(route('trips.show', $own))->assertOk();
+    $this->get(route('trips.show', $other))->assertNotFound();
+    $this->post(route('trips.update', $own), ['action' => 'save'])->assertForbidden();
+});
+
+it('blocks role delegation and account assignment above the acting administrator’s permissions', function () {
+    $delegated = AccessRole::factory()->create([
+        'profile' => 'gm', 'matrix_permissions' => ['roles.create', 'roles.update', 'users.create', 'users.update', 'hotels.view'],
+    ]);
+    $this->actingAs(User::factory()->create(['role' => $delegated->key]));
+    $this->post(route('roles.store'), [
+        'name' => 'Higher access', 'read_only' => false, 'matrix_permissions' => ['hotels.delete'],
+    ])->assertSessionHasErrors('permissions');
+    $this->post(route('users.store'), [
+        'name' => 'Another administrator', 'email' => 'another@example.test', 'password' => 'long-test-password', 'role' => 'gm',
+    ])->assertForbidden();
+    $gm = AccessRole::where('key', 'gm')->sole();
+    $this->put(route('roles.update', $gm), [
+        'name' => $gm->name, 'read_only' => false, 'version' => $gm->version, 'matrix_permissions' => [],
+    ])->assertForbidden();
+});
+
+it('keeps the partner portal scoped to its account even when internal access is submitted', function () {
+    $partnerRole = AccessRole::where('key', 'b2b')->sole();
+    $this->actingAs(User::factory()->create(['role' => 'gm']))->put(route('roles.update', $partnerRole), [
+        'name' => $partnerRole->name, 'read_only' => false, 'version' => $partnerRole->version,
+        'matrix_permissions' => ['partner.packages.view', 'accounting.report.view'],
+    ])->assertSessionHasErrors('permissions');
+
+    $this->post(route('roles.store'), [
+        'name' => 'Partner viewer', 'profile' => 'b2b', 'read_only' => false,
+        'matrix_permissions' => ['partner.bookings.view'],
+    ])->assertSessionHasNoErrors();
+    $role = AccessRole::where('name', 'Partner viewer')->sole();
+    expect($role->profile)->toBe('b2b')->and($role->matrix_permissions)->toBe(['partner.bookings.view']);
+    $this->actingAs(User::factory()->create(['role' => $role->key]))
+        ->get(route('b2b.index', ['view' => 'bookings']))->assertOk();
+    $this->actingAs(User::factory()->create(['role' => 'b2b']))->get(route('accounting.index', ['view' => 'report']))->assertForbidden();
+});
+
+it('separates website publication from editing website content', function () {
+    $role = AccessRole::factory()->create(['profile' => 'gm', 'matrix_permissions' => ['website.view', 'website.publish']]);
+    $entry = WebsiteContent::factory()->create(['kind' => 'page', 'title' => 'Home', 'slug' => 'home'])->refresh();
+    $this->actingAs(User::factory()->create(['role' => $role->key]));
+
+    $this->get(route('website-studio.index', ['kind' => 'page', 'entry' => $entry->id]))
+        ->assertInertia(fn (Assert $page) => $page->where('canEdit', false)->where('canPublish', true));
+    $this->post(route('website-studio.save'), ['id' => $entry->id, 'title' => 'Edited'])->assertForbidden();
+    $this->patch(route('website-studio.publication', $entry), [
+        'version' => $entry->version, 'published_at' => now()->format('Y-m-d\TH:i'),
+    ])->assertSessionHasNoErrors();
+    $this->getJson('/api/v1/website/pages/home')->assertJsonPath('data.page.title', 'Home');
 });

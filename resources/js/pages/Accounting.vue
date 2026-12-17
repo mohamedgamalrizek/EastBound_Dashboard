@@ -303,7 +303,7 @@ const stats = computed(() => {
                 money(-owed.value.reduce((n, x) => n + x.L.balance, 0)),
             ],
         ];
-    if (current.value && can('seeAcc'))
+    if (current.value && can('accounting.vendors.view_financial'))
         return [
             ['Total billed', money(current.value.L.billed)],
             ['Total paid & credits', money(current.value.L.paid)],
@@ -471,7 +471,12 @@ function downloadInvoice() {
             {{ intros[view] }}
         </div>
         <section
-            v-if="view === 'vendors' && can('editVendors')"
+            v-if="
+                view === 'vendors' &&
+                (vendorForm.id
+                    ? can('accounting.vendors.update')
+                    : can('accounting.vendors.create'))
+            "
             class="flow-card"
         >
             <h2>
@@ -765,7 +770,7 @@ function downloadInvoice() {
                         'Type',
                         'Country',
                         'Contact',
-                        ...(can('seeAcc')
+                        ...(can('accounting.vendors.view_financial')
                             ? ['Trips', 'Billed', 'Paid', 'Balance']
                             : []),
                         '',
@@ -777,7 +782,8 @@ function downloadInvoice() {
                         <td><span class="status">{{ v.type }}</span></td>
                         <td>{{ v.country || '—' }}</td>
                         <td>{{ v.contact || '—' }}</td>
-                        <template v-if="can('seeAcc')"
+                        <template
+                            v-if="can('accounting.vendors.view_financial')"
                             ><td class="n">{{ L.trips }}</td>
                             <td class="n">{{ money(L.billed) }}</td>
                             <td class="n">{{ money(L.paid) }}</td>
@@ -799,8 +805,11 @@ function downloadInvoice() {
                 >
             </section>
             <template v-else
-                ><template v-if="can('seeAcc')"
-                    ><section v-if="can('payVendor')" class="flow-card">
+                ><template v-if="can('accounting.vendors.view_financial')"
+                    ><section
+                        v-if="can('accounting.vendors.create_transaction')"
+                        class="flow-card"
+                    >
                         <h2>
                             Record an advance or a refund<span class="hint"
                                 >Money we paid in advance, or money the vendor
@@ -967,7 +976,7 @@ function downloadInvoice() {
                                     {{
                                         openBill === l.bill_code
                                             ? 'Close'
-                                            : can('payVendor')
+                                            : can('accounting.bills.update')
                                               ? 'Batches & pay'
                                               : 'Batches'
                                     }}
@@ -1007,7 +1016,8 @@ function downloadInvoice() {
                                         <td>
                                             <button
                                                 v-if="
-                                                    !i.paid && can('payVendor')
+                                                    !i.paid &&
+                                                    can('accounting.bills.pay')
                                                 "
                                                 class="flow-button"
                                                 :disabled="payment.processing"
@@ -1020,7 +1030,7 @@ function downloadInvoice() {
                                 >
                                 <form
                                     v-if="
-                                        can('payVendor') &&
+                                        can('accounting.bills.update') &&
                                         t.stage !== 'completed'
                                     "
                                     @submit.prevent="
@@ -1224,7 +1234,10 @@ function downloadInvoice() {
             </section></template
         >
         <template v-if="view === 'expenses'"
-            ><section v-if="can('editExp')" class="flow-card">
+            ><section
+                v-if="can('accounting.expenses.create')"
+                class="flow-card"
+            >
                 <h2>Add an expense</h2>
                 <form
                     class="flow-body form-grid"
@@ -1354,13 +1367,18 @@ function downloadInvoice() {
                             </td>
                             <td>
                                 <a
-                                    v-if="x.receipt_name"
+                                    v-if="
+                                        x.receipt_name &&
+                                        can(
+                                            'accounting.expenses.download_receipt',
+                                        )
+                                    "
                                     :href="receipt.url(x.id)"
                                     class="red"
                                     >📎 {{ x.receipt_name }}</a
                                 ><span v-else>—</span>
                             </td>
-                            <td v-if="can('editExp')">
+                            <td v-if="can('accounting.expenses.delete')">
                                 <div v-if="deletion === x.id" class="actions">
                                     <button
                                         class="flow-button"
@@ -1422,6 +1440,7 @@ function downloadInvoice() {
                 >
                     <div class="actions">
                         <button
+                            v-if="can('accounting.invoices.export')"
                             class="flow-button primary"
                             @click="downloadInvoice"
                         >
@@ -1558,7 +1577,12 @@ function downloadInvoice() {
                                 <td>{{ money(x.amount_cents) }}</td>
                                 <td>
                                     <a
-                                        v-if="x.receipt_name"
+                                        v-if="
+                                            x.receipt_name &&
+                                            can(
+                                                'accounting.expenses.download_receipt',
+                                            )
+                                        "
                                         :href="receipt.url(x.id)"
                                         >📎 {{ x.receipt_name }}</a
                                     ><span v-else>—</span>
@@ -1567,7 +1591,7 @@ function downloadInvoice() {
                         >
                         <form
                             v-if="
-                                can('payVendor') &&
+                                can('accounting.expenses.create') &&
                                 invoice.stage !== 'completed'
                             "
                             class="flow-body form-grid"

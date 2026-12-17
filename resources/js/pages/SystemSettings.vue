@@ -17,10 +17,12 @@ type Settings = Omit<SystemPreferences, 'logo_url' | 'favicon_url'> & {
 const props = defineProps<{
     settings: Settings;
     canEdit: boolean;
-    leadApi: LeadIntegration;
-    mailSettings: MailSettings;
+    leadApi: LeadIntegration | null;
+    mailSettings: MailSettings | null;
 }>();
 const page = usePage();
+const can = (key: string) =>
+    (page.props.flow as { permissions: string[] }).permissions.includes(key);
 const mailDirty = ref(false);
 const tab = ref('identity'),
     search = ref(''),
@@ -87,10 +89,13 @@ const logo = computed(() =>
             : faviconPreview.value || page.props.system.favicon_url,
     );
 const filteredSections = computed(() =>
-    sections.filter((s) =>
-        (s.name + ' ' + s.description)
-            .toLowerCase()
-            .includes(search.value.toLowerCase()),
+    sections.filter(
+        (s) =>
+            (s.id !== 'mail' || !!props.mailSettings) &&
+            (s.id !== 'integrations' || !!props.leadApi) &&
+            (s.name + ' ' + s.description)
+                .toLowerCase()
+                .includes(search.value.toLowerCase()),
     ),
 );
 function pick(event: Event, asset: 'logo' | 'favicon') {
@@ -244,23 +249,23 @@ onBeforeUnmount(() => {
                 </p>
                 <div class="settings-note">
                     <FlowIcon name="lock" />
-                    <p>
-                        Changes apply across the system. Access is controlled by
-                        the <b>Manage system settings</b> permission.
-                    </p>
+                    <p>Changes apply across the system when you save.</p>
                 </div>
             </nav>
             <form novalidate class="settings-form" @submit.prevent="save">
                 <MailServerSettings
-                    v-show="tab === 'mail'"
+                    v-if="mailSettings && tab === 'mail'"
                     :settings="mailSettings"
-                    :can-edit="canEdit"
+                    :can-edit="can('system.mail.update')"
+                    :can-test="can('system.mail.test')"
                     @dirty="mailDirty = $event"
                 />
                 <LeadApiSettings
-                    v-show="tab === 'integrations'"
+                    v-if="leadApi && tab === 'integrations'"
                     :integration="leadApi"
-                    :can-edit="canEdit"
+                    :can-reveal="can('system.integrations.reveal')"
+                    :can-rotate="can('system.integrations.rotate')"
+                    :can-revoke="can('system.integrations.revoke')"
                 />
                 <fieldset :disabled="!canEdit || form.processing">
                     <section v-show="tab === 'identity'" class="flow-card">

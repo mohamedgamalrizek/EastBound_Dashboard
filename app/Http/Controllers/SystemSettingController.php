@@ -22,7 +22,7 @@ class SystemSettingController extends Controller
         Gate::authorize('system.view');
         $settings = SystemSetting::current();
 
-        return Inertia::render('SystemSettings', ['mailSettings' => $settings->publicMailSettings(), 'leadApi' => ['enabled' => (bool) $settings->lead_api_key_hash, 'version' => $settings->lead_api_key_version, 'rotated_at' => $settings->lead_api_rotated_at?->toIso8601String(), 'endpoint' => route('api.v1.leads.store', [], false)], 'settings' => [...$settings->resolved(), 'version' => $settings->version, 'updated_at' => $settings->updated_at?->toIso8601String()], 'canEdit' => $request->user()->can('system.update')]);
+        return Inertia::render('SystemSettings', ['mailSettings' => $request->user()->can('system.mail.view') ? $settings->publicMailSettings() : null, 'leadApi' => $request->user()->can('system.integrations.view') ? ['enabled' => (bool) $settings->lead_api_key_hash, 'version' => $settings->lead_api_key_version, 'rotated_at' => $settings->lead_api_rotated_at?->toIso8601String(), 'endpoint' => route('api.v1.leads.store', [], false)] : null, 'settings' => [...$settings->resolved(), 'version' => $settings->version, 'updated_at' => $settings->updated_at?->toIso8601String()], 'canEdit' => $request->user()->can('system.update')]);
     }
 
     public function update(Request $request): RedirectResponse

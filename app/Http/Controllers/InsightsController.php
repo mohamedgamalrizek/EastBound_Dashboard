@@ -46,7 +46,7 @@ class InsightsController extends Controller
                 $benchmarks[$period] = ['reply' => $reply->avg(), 'slow' => $reply->count() ? round($reply->filter(fn (float $m): bool => $m > 60)->count() / $reply->count() * 100) : 0, 'rank' => $values->filter(fn (int $v): bool => $v > $ownValue)->count() + 1, 'size' => $values->count(), 'approval' => $approved->avg(fn (array $b): float => max(0, (strtotime($b['sales_approved_at']) - strtotime($b['created_at'])) / 86400))];
             }
         }
-        if ($view === 'profile' && in_array($request->user()->workflowRole(), ['rep', 'b2bsales'], true)) {
+        if (in_array($request->user()->workflowRole(), ['rep', 'b2bsales'], true)) {
             $trips = $trips->where('owner_id', $request->user()->id)->values();
             $bookings = $bookings->where('owner_id', $request->user()->id)->values();
         }
@@ -55,7 +55,7 @@ class InsightsController extends Controller
             $bookings = $bookings->map(fn (array $row): array => Arr::except($row, ['cost_cents', 'program']));
         }
 
-        return Inertia::render('Insights', ['benchmarks' => $benchmarks, 'view' => $view, 'trips' => $trips, 'bookings' => $bookings, 'people' => User::whereIn('role', AccessRole::keysFor(['rep', 'b2bsales', 'b2bmanager']))->get(['id', 'name', 'role', 'team']), 'websites' => Website::orderBy('name')->pluck('name')->merge(Trip::whereNotNull('website')->where('website', '!=', 'Manual')->distinct()->pluck('website'))->unique()->values(), 'expenses' => $view === 'company' ? CompanyExpense::whereNull('trip_id')->get(['date', 'amount_cents']) : [], 'vendorTransactions' => $view === 'company' ? VendorTransaction::get(['type', 'amount_cents']) : [], 'today' => now()->toDateString()]);
+        return Inertia::render('Insights', ['benchmarks' => $benchmarks, 'view' => $view, 'trips' => $trips, 'bookings' => $bookings, 'people' => User::whereIn('role', AccessRole::keysFor(['rep', 'b2bsales', 'b2bmanager']))->get(['id', 'name', 'role', 'team']), 'websites' => Website::orderBy('name')->pluck('name')->merge(Trip::whereNotNull('website')->where('website', '!=', 'Manual')->distinct()->pluck('website'))->unique()->values(), 'expenses' => $view === 'company' && $request->user()->can('seeCost') ? CompanyExpense::whereNull('trip_id')->get(['date', 'amount_cents']) : [], 'vendorTransactions' => $view === 'company' && $request->user()->can('seeCost') ? VendorTransaction::get(['type', 'amount_cents']) : [], 'today' => now()->toDateString()]);
     }
 
     public function website(Request $request): RedirectResponse

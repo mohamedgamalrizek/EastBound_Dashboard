@@ -16,11 +16,18 @@ use Inertia\Response;
 
 class UserAccessController extends Controller
 {
-    public function index(): Response
+    public function index(Request $request): Response
     {
         Gate::authorize('users.view');
 
-        return Inertia::render('Users', ['users' => User::orderBy('name')->get(['id', 'name', 'email', 'role', 'team', 'active']), 'roles' => AccessRole::labels()]);
+        $roles = AccessRole::orderBy('name')->get();
+        $assignable = $roles->filter(fn (AccessRole $role): bool => AccessMatrix::canManage($request->user(), $role));
+
+        return Inertia::render('Users', [
+            'users' => User::orderBy('name')->get(['id', 'name', 'email', 'role', 'team', 'active']),
+            'roles' => $roles->pluck('name', 'key'),
+            'assignableRoles' => $assignable->pluck('name', 'key'),
+        ]);
     }
 
     public function store(Request $request): RedirectResponse
