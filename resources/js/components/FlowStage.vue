@@ -1,5 +1,7 @@
 <script setup lang="ts">
-defineProps<{ stage: string }>();
+import { computed } from 'vue';
+
+const props = defineProps<{ stage: string; allPaid?: boolean }>();
 const stages: Record<string, { label: string; color: string }> = {
     new: { label: "New", color: "new" },
     quotation: { label: "Program Draft", color: "amber" },
@@ -12,9 +14,14 @@ const stages: Record<string, { label: string; color: string }> = {
     lost: { label: "Lost", color: "red" },
     completed: { label: "Confirmed Trip", color: "won" },
 };
+const status = computed(() =>
+    props.stage === 'booked' && props.allPaid
+        ? { label: 'All Paid · Trip Running', color: 'green' }
+        : stages[props.stage],
+);
 </script>
 <template>
-    <span class="sales-badge" :class="'stage-' + stages[stage]?.color">{{
-        stages[stage]?.label || stage
+    <span class="sales-badge" :class="'stage-' + status?.color">{{
+        status?.label || stage
     }}</span>
 </template>

@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import CompanyDocumentHeader from '@/components/CompanyDocumentHeader.vue';
 import CompanyDocumentFooter from '@/components/CompanyDocumentFooter.vue';
-import { copyTripProgram } from '@/lib/tripProgram';
+import QuotationDocument from '@/components/QuotationDocument.vue';
+import { copyTripProgram, dateAfter, nightsBetween } from '@/lib/tripProgram';
+import '../../css/quotation.css';
+import quotationCss from '../../css/quotation.css?raw';
+import TripAccounting, { type TripExpense } from '@/components/TripAccounting.vue';
+import TripPaymentPlan from '@/components/TripPaymentPlan.vue';
+import TripReservation from '@/components/TripReservation.vue';
 import TripTravelers from '@/components/TripTravelers.vue';
 import FlowIcon from '@/components/FlowIcon.vue';
 import FlowStage from '@/components/FlowStage.vue';
 import { Head, useForm, usePage } from '@inertiajs/vue3';
 import { computed, watch, reactive, ref, onMounted, onUnmounted } from 'vue';
-import { update, proof } from '@/routes/trips';
+import { update } from '@/routes/trips';
 type Line = {
     status?: string;
     vendor?: string;
@@ -46,6 +52,7 @@ type ItineraryDay = {
 };
 type Trip = {
     itinerary?: ItineraryDay[] | null;
+    client_paid_in_full: boolean;
     confirmation_ready: boolean;
     all_paid: boolean;
     trip_ended: boolean;
@@ -73,6 +80,7 @@ type Trip = {
     source_created_at?: string | null;
     hotel_level: string;
     id: number;
+    created_at: string | null;
     name: string;
     email: string;
     phone: string;
@@ -88,6 +96,8 @@ type Trip = {
     price_cents: number;
     program: Line[] | null;
     payments: Payment[] | null;
+    payment_revision: string;
+    payment_today: string;
     notes: string | null;
     manager_note: string | null;
     order_code: string | null;
@@ -112,36 +122,22 @@ const props = defineProps<{
     activities: { name: string; country: string | null }[];
     templates: { id: number; name: string; program: Line[] }[];
     reps: { id: number; name: string; team: string | null }[];
+    reservationVendors: string[];
+    reservationPartners: string[];
+    tripExpenses: TripExpense[];
+    accountingVendors: string[];
 }>();
 const page = usePage();
 const permissions = computed(
     () => (page.props.flow as { permissions: string[] }).permissions,
 );
 const can = (ability: string) => permissions.value.includes(ability);
-const confirmedPaymentsCents = computed(() =>
-    (props.trip.payments || [])
-        .filter((payment) => payment.status === 'confirmed')
-        .reduce((total, payment) => total + payment.amount_cents, 0),
-);
 const bookedLines = computed(() =>
     (props.trip.program || []).filter((line) => line.status === 'booked'),
 );
 const bookedCostsCents = computed(() =>
     bookedLines.value.reduce(
         (total, line) => total + (line.cost_cents || 0),
-        0,
-    ),
-);
-const paidVendorCents = computed(() =>
-    bookedLines.value.reduce(
-        (total, line) =>
-            total +
-            (line.installments || [])
-                .filter((installment) => installment.paid)
-                .reduce(
-                    (amount, installment) => amount + installment.amount_cents,
-                    0,
-                ),
         0,
     ),
 );
@@ -235,16 +231,6 @@ const action = useForm({
     action: '',
     note: '',
     owner_id: props.trip.owner_id || '',
-    payment: 0,
-    proof: null as File | null,
-});
-const plan = useForm({
-    action: 'plan',
-    payments: (props.trip.payments || []).map((p) => ({
-        label: p.label,
-        amount_cents: p.amount_cents,
-        due: p.due,
-    })),
 });
 const reviewNote = ref('');
 const followup = useForm({
@@ -276,15 +262,13 @@ const followupOpen = computed(
             'sales_order',
         ].includes(props.trip.stage),
 );
-function run(name: string, payment = 0) {
+function run(name: string) {
     if (action.processing) return;
     action.action = name;
     action.note = name === 'return' ? reviewNote.value : '';
-    action.payment = payment;
     action.post(update.url(props.trip.id), {
         preserveScroll: true,
         onSuccess: () => {
-            if (name === 'upload') action.proof = null;
             if (name === 'return') reviewNote.value = '';
         },
     });
@@ -338,9 +322,6 @@ function saveCurrentAsTemplate() {
         },
     });
 }
-function selectProof(event: Event) {
-    action.proof = (event.target as HTMLInputElement).files?.[0] || null;
-}
 const steps = [
     ['Lead & Assignment', 'Sales Manager'],
     ['Trip Program', 'Sales Rep'],
@@ -358,24 +339,14 @@ const roleLabel = computed(
         roleNames[String(page.props.auth.user.role_key)] ??
         page.props.auth.user.role,
 );
-const millisecondsPerDay = 86400000;
 const nights = computed(
-    () =>
-        (Date.parse(requirements.departure) -
-            Date.parse(requirements.arrival)) /
-        millisecondsPerDay,
+    () => nightsBetween(requirements.arrival, requirements.departure),
 );
 const itinerary = computed(() =>
     requirementsEditable.value
         ? requirements.itinerary
         : (props.trip.itinerary ?? []),
 );
-function dateAfter(date: string | null, days: number): string {
-    const timestamp = Date.parse(date ?? '') + days * millisecondsPerDay;
-    return Number.isFinite(timestamp)
-        ? new Date(timestamp).toISOString().slice(0, 10)
-        : '';
-}
 function setNights(event: Event) {
     const days = (event.target as HTMLInputElement).valueAsNumber;
     if (Number.isInteger(days) && days > 0 && days <= 365) {
@@ -440,55 +411,7 @@ const currentStage = computed(() =>
         ? 7
         : stages[props.trip.stage],
 );
-const plannedCents = computed(() =>
-    (props.trip.payments || []).reduce(
-        (total, payment) => total + payment.amount_cents,
-        0,
-    ),
-);
 const money = (cents: number) => `$${(cents / 100).toLocaleString()}`;
-watch(
-    () => props.trip.payments,
-    (payments) => {
-        plan.payments = (payments || []).map((p) => ({
-            label: p.label,
-            amount_cents: p.amount_cents,
-            due: p.due,
-        }));
-    },
-);
-const booking = useForm({
-    action: 'book',
-    line: -1,
-    vendor: '',
-    cost_cents: 0,
-    confirmation: '',
-    due: '',
-});
-function openBooking(index: number) {
-    if (booking.line !== index) booking.resetAndClearErrors();
-    booking.line = index;
-}
-const vendorPay = useForm({ action: 'pay', line: 0, installment: 0 });
-const schedule = useForm({
-    action: 'installments',
-    line: 0,
-    installments: [] as { amount_cents: number; due: string }[],
-});
-function editSchedule(line: number) {
-    schedule.line = line;
-    schedule.installments = (props.trip.program?.[line].installments || []).map(
-        (p) => ({
-            amount_cents: p.amount_cents,
-            due: p.due,
-        }),
-    );
-}
-function payVendor(line: number, installment: number) {
-    vendorPay.line = line;
-    vendorPay.installment = installment;
-    vendorPay.post(update.url(props.trip.id), { preserveScroll: true });
-}
 const roleHint = computed(() => {
     const role = String(page.props.auth.user.role),
         stage = props.trip.stage;
@@ -542,41 +465,40 @@ const sla = computed(() =>
 const documentMode = ref<'quotation' | 'confirmation'>('quotation');
 const documentDialog = ref<HTMLDialogElement | null>(null);
 const documentContent = ref<HTMLElement | null>(null);
+const quotationIssuedAt = computed(
+    () =>
+        props.trip.history?.findLast(
+            (entry) => entry.message === 'Approve completed.',
+        )?.at ?? props.trip.created_at,
+);
 function openDocument(mode: typeof documentMode.value) {
     documentMode.value = mode;
     documentDialog.value?.showModal();
 }
 function downloadQuotation() {
     if (!documentContent.value) return;
-    const images = documentContent.value.querySelectorAll('img');
-    const article = documentContent.value.cloneNode(true) as HTMLElement;
-    article.querySelectorAll('img').forEach((image, index) => {
-        image.src = images[index].src;
-    });
     const documentHtml = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Quotation L-${props.trip.id}</title>
+<title>Export quotation</title>
 <style>
-body { font: 14px/1.5 Arial, sans-serif; max-width: 900px; margin: 32px auto; padding: 0 16px; color: #1f2433; }
-table { width: 100%; border-collapse: collapse; }
-th, td { padding: 8px; border-bottom: 1px solid #e8eaef; text-align: left; }
-img { max-width: 160px; }
-.itinerary-day { display: flex; gap: 16px; border-bottom: 1px dashed #e8eaef; padding: 12px 0; }
-.itinerary-number { min-width: 96px; padding-left: 10px; border-left: 3px solid #a3161e; }
-.itinerary-description { white-space: pre-line; }
+body { max-width: 900px; margin: 30px auto; }
+${quotationCss}
 </style>
 </head>
-<body>${article.outerHTML}</body>
+<body>${documentContent.value.innerHTML}</body>
 </html>`;
     const url = URL.createObjectURL(
         new Blob([documentHtml], { type: 'text/html' }),
     );
     const link = document.createElement('a');
     link.href = url;
-    link.download = `Quotation-L-${props.trip.id}.html`;
+    const clientName = props.trip.name
+        .replace(/[^\p{L}\p{N}]+/gu, '_')
+        .replace(/^_|_$/g, '');
+    link.download = `Quotation-L-${props.trip.id}${clientName ? '_' + clientName : ''}.html`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
@@ -615,7 +537,10 @@ const printDocument = () => window.print();
             <div class="sales-heading flow-file-heading">
                 <h1>
                     {{ trip.name }}
-                    <FlowStage :stage="trip.stage" /><span
+                    <FlowStage
+                        :stage="trip.stage"
+                        :all-paid="trip.all_paid"
+                    /><span
                         class="sales-badge"
                         style="background: #f1f5f9; color: #475569"
                         >{{
@@ -1462,9 +1387,7 @@ const printDocument = () => window.print();
                                     ><td>{{ line.end }}</td>
                                     <td>
                                         {{
-                                            (Date.parse(line.end) -
-                                                Date.parse(line.date)) /
-                                            millisecondsPerDay
+                                            nightsBetween(line.date, line.end)
                                         }}
                                     </td>
                                     <td>{{ line.rooms }}</td></template
@@ -1723,235 +1646,7 @@ const printDocument = () => window.print();
                 </p>
             </div>
         </section>
-        <section
-            v-if="!trip.payments?.length || !can('seePlan')"
-            class="flow-card"
-        >
-            <h2>
-                4. Payment plan — payment activity<span class="hint"
-                    >Sales uploads proofs · Accounting confirms</span
-                >
-            </h2>
-            <div class="flow-body">
-                <div class="lead-lock">
-                    <FlowIcon name="lock" /><span>{{
-                        !trip.payments?.length && !trip.order_code
-                            ? 'Opens when the Sales Rep records that the client accepted the approved quotation.'
-                            : 'Customer payments are visible to Sales, Accounting and the GM. Reservation only needs to know the file became a Sales Order.'
-                    }}</span>
-                </div>
-            </div>
-        </section>
-        <section
-            v-if="can('seePlan') && trip.payments?.length"
-            class="flow-card"
-        >
-            <h2>
-                4. Payment plan — payment activity<span class="hint"
-                    >Sales uploads proofs · Accounting confirms</span
-                >
-            </h2>
-            <div class="flow-scroll">
-                <table class="flow-table">
-                    <thead>
-                        <tr>
-                            <th>Batch</th>
-                            <th>Amount</th>
-                            <th>Due date</th>
-                            <th>Proof</th>
-                            <th>Status</th>
-                            <th class="no-print">Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="(p, i) in trip.payments" :key="i">
-                            <td>{{ p.label }}</td>
-                            <td>
-                                ${{ (p.amount_cents / 100).toLocaleString() }}
-                            </td>
-                            <td>{{ p.due }}</td>
-                            <td>
-                                <a
-                                    v-if="
-                                        p.has_proof &&
-                                        can('trips.payments.download_proof')
-                                    "
-                                    :href="
-                                        proof.url({ trip: trip.id, payment: i })
-                                    "
-                                    class="flow-button"
-                                    >View proof</a
-                                ><span v-else class="flow-muted">—</span>
-                            </td>
-                            <td>
-                                <span
-                                    class="sales-badge"
-                                    :class="
-                                        p.status === 'confirmed'
-                                            ? 'stage-green'
-                                            : p.status === 'uploaded'
-                                              ? 'stage-blue'
-                                              : 'stage-amber'
-                                    "
-                                    >{{
-                                        p.status === 'confirmed'
-                                            ? 'Paid'
-                                            : p.status === 'uploaded'
-                                              ? 'Waiting accounting'
-                                              : 'Due'
-                                    }}</span
-                                >
-                            </td>
-                            <td class="no-print">
-                                <div
-                                    v-if="
-                                        can('trips.payments.upload') &&
-                                        p.status === 'due'
-                                    "
-                                >
-                                    <input
-                                        type="file"
-                                        accept=".pdf,.png,.jpg,.jpeg"
-                                        @change="
-                                            action.payment = i;
-                                            selectProof($event);
-                                        "
-                                    /><button
-                                        class="flow-button"
-                                        :disabled="
-                                            !action.proof ||
-                                            action.processing ||
-                                            action.payment !== i
-                                        "
-                                        @click="run('upload', i)"
-                                    >
-                                        Upload proof
-                                    </button>
-                                </div>
-                                <div
-                                    v-if="
-                                        (can('trips.payments.confirm') ||
-                                            (p.status === 'uploaded' &&
-                                                can(
-                                                    'trips.payments.reject',
-                                                ))) &&
-                                        ['due', 'uploaded'].includes(p.status)
-                                    "
-                                    class="sales-actions"
-                                >
-                                    <button
-                                        v-if="can('trips.payments.confirm')"
-                                        class="flow-button primary"
-                                        :disabled="action.processing"
-                                        @click="run('confirm', i)"
-                                    >
-                                        ✓ Done</button
-                                    ><button
-                                        v-if="
-                                            p.status === 'uploaded' &&
-                                            can('trips.payments.reject')
-                                        "
-                                        class="flow-button"
-                                        :disabled="action.processing"
-                                        @click="run('reject', i)"
-                                    >
-                                        Reject
-                                    </button>
-                                </div>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-            <div
-                v-if="
-                    can('trips.payments.update') &&
-                    trip.stage === 'accepted' &&
-                    trip.payments.every((p) => p.status === 'due')
-                "
-                class="flow-body no-print"
-            >
-                <h3>Edit payment plan</h3>
-                <div
-                    v-for="(p, i) in plan.payments"
-                    :key="i"
-                    class="flow-form"
-                    style="margin: 12px 0"
-                >
-                    <label>Label<input v-model="p.label" /></label
-                    ><label
-                        >Amount (USD)<input
-                            :value="p.amount_cents / 100"
-                            type="number"
-                            step="0.01"
-                            @input="
-                                p.amount_cents = Math.round(
-                                    Number(
-                                        ($event.target as HTMLInputElement)
-                                            .value,
-                                    ) * 100,
-                                )
-                            " /></label
-                    ><label>Due<input v-model="p.due" type="date" /></label
-                    ><button
-                        class="flow-button"
-                        @click="plan.payments.splice(i, 1)"
-                    >
-                        Remove
-                    </button>
-                </div>
-                <p
-                    v-for="(error, key) in plan.errors"
-                    :key="key"
-                    class="flow-error"
-                >
-                    {{ error }}
-                </p>
-                <div class="sales-actions">
-                    <button
-                        class="flow-button"
-                        @click="
-                            plan.payments.push({
-                                label: 'Additional payment',
-                                amount_cents: 0,
-                                due: trip.arrival ?? '',
-                            })
-                        "
-                    >
-                        <FlowIcon name="plus" :size="14" /> Add batch
-                    </button>
-                    ><button
-                        class="flow-button primary"
-                        :disabled="plan.processing"
-                        @click="
-                            plan.post(update.url(trip.id), {
-                                preserveScroll: true,
-                            })
-                        "
-                    >
-                        Save payment plan
-                    </button>
-                </div>
-            </div>
-            <div class="trip-total trip-small">
-                <div>
-                    Planned {{ money(plannedCents) }} · Received
-                    <b>{{ money(confirmedPaymentsCents) }}</b> · Outstanding
-                    <b>{{
-                        money(
-                            Math.max(
-                                0,
-                                trip.price_cents - confirmedPaymentsCents,
-                            ),
-                        )
-                    }}</b>
-                </div>
-                <span v-if="!trip.order_code" class="flow-muted"
-                    >Accounting clicks <b>✓ Done</b> on the Down payment → the
-                    file moves to Sales Orders.</span
-                >
-            </div>
-        </section>
+        <TripPaymentPlan :trip="trip" :permissions="permissions" />
         <p
             v-for="(error, key) in action.errors"
             :key="key"
@@ -1959,587 +1654,22 @@ const printDocument = () => window.print();
         >
             {{ error }}
         </p>
-        <section v-if="!trip.order_code" class="flow-card">
-            <h2>
-                5. Reservation &amp; costing<span class="hint"
-                    >Reservation, Accounting &amp; GM — costs are entered after
-                    the Sales Order</span
-                >
-            </h2>
-            <div class="flow-body">
-                <div class="lead-lock">
-                    <FlowIcon name="lock" />Opens automatically once Accounting
-                    confirms the down payment and the Sales Order is created. It
-                    then appears in the Reservations Queue.
-                </div>
-            </div>
-        </section>
-        <section v-if="trip.order_code" class="flow-card no-print">
-            <h2>
-                5. Reservation &amp; costing<span class="hint"
-                    >Reservation, Accounting &amp; GM — costs are entered after
-                    the Sales Order</span
-                >
-            </h2>
-            <div v-if="!can('seeCost')" class="flow-body">
-                <div class="lead-lock">
-                    <FlowIcon name="lock" />Vendors, net costs and margin are
-                    visible to Reservation, Accounting and the GM only. You can
-                    follow the booking status below.
-                </div>
-            </div>
-            <div class="flow-scroll">
-                <table class="flow-table">
-                    <thead>
-                        <tr>
-                            <th>Service</th>
-                            <th v-if="!can('seeCost')">Dates</th>
-                            <template v-if="can('seeCost')"
-                                ><th>Vendor</th>
-                                <th>Net cost (we pay)</th></template
-                            >
-                            <th>Confirmation no.</th>
-                            <th v-if="can('seeCost')">Pay vendor by</th>
-                            <th>Status</th>
-                            <th
-                                v-if="
-                                    can('trips.reservations.book') ||
-                                    can('accounting.bills.update')
-                                "
-                            ></th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <template v-for="(line, i) in trip.program" :key="i">
-                            <tr>
-                                <td>
-                                    <b>{{ line.name }}</b>
-                                    <div
-                                        v-if="can('seeCost')"
-                                        class="flow-muted trip-small"
-                                    >
-                                        {{ line.date
-                                        }}{{
-                                            line.end ? ' → ' + line.end : ''
-                                        }}
-                                        · {{ line.rooms || line.pax + ' pax' }}
-                                    </div>
-                                </td>
-                                <td v-if="!can('seeCost')">
-                                    {{ line.date
-                                    }}{{ line.end ? ' → ' + line.end : '' }}
-                                </td>
-                                <template v-if="can('seeCost')"
-                                    ><td>{{ line.vendor || '—' }}</td>
-                                    <td>
-                                        {{
-                                            line.cost_cents
-                                                ? money(line.cost_cents)
-                                                : '—'
-                                        }}
-                                    </td></template
-                                >
-                                <td>{{ line.confirmation || '—' }}</td>
-                                <td v-if="can('seeCost')">
-                                    {{
-                                        line.installments?.find(
-                                            (payment) => !payment.paid,
-                                        )?.due ||
-                                        line.due ||
-                                        '—'
-                                    }}
-                                </td>
-                                <td>
-                                    <span
-                                        class="sales-badge"
-                                        :class="
-                                            line.status === 'booked'
-                                                ? 'stage-green'
-                                                : 'stage-amber'
-                                        "
-                                        >{{
-                                            line.status === 'booked'
-                                                ? 'Booked'
-                                                : 'Pending'
-                                        }}</span
-                                    >
-                                </td>
-                                <td
-                                    v-if="
-                                        can('trips.reservations.book') ||
-                                        can('accounting.bills.update')
-                                    "
-                                >
-                                    <button
-                                        v-if="
-                                            can('trips.reservations.book') &&
-                                            trip.stage === 'sales_order' &&
-                                            line.status !== 'booked'
-                                        "
-                                        class="flow-button"
-                                        :disabled="booking.processing"
-                                        @click="openBooking(i)"
-                                    >
-                                        Book this service
-                                    </button>
-                                    <button
-                                        v-if="
-                                            can('accounting.bills.update') &&
-                                            ['sales_order', 'booked'].includes(
-                                                trip.stage,
-                                            ) &&
-                                            line.installments?.length &&
-                                            line.installments.every(
-                                                (payment) => !payment.paid,
-                                            )
-                                        "
-                                        class="flow-button"
-                                        @click="editSchedule(i)"
-                                    >
-                                        Edit installments
-                                    </button>
-                                </td>
-                            </tr>
-                            <tr
-                                v-if="
-                                    can('seeCost') && line.installments?.length
-                                "
-                            >
-                                <td colspan="7" class="reservation-batches">
-                                    <div
-                                        v-for="(
-                                            payment, j
-                                        ) in line.installments"
-                                        :key="j"
-                                    >
-                                        {{ money(payment.amount_cents) }} ·
-                                        {{ payment.due }} ·
-                                        {{ payment.paid ? 'Paid' : 'Due' }}
-                                        <button
-                                            v-if="
-                                                can('accounting.bills.pay') &&
-                                                !payment.paid
-                                            "
-                                            class="flow-button"
-                                            :disabled="vendorPay.processing"
-                                            @click="payVendor(i, j)"
-                                        >
-                                            ✓ Pay
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-                        </template>
-                    </tbody>
-                </table>
-            </div>
-            <div
-                v-if="booking.line >= 0 || schedule.installments.length"
-                class="flow-body"
-            >
-                <form
-                    v-if="
-                        can('trips.reservations.book') &&
-                        trip.stage === 'sales_order' &&
-                        booking.line >= 0
-                    "
-                    @submit.prevent="
-                        booking.post(update.url(trip.id), {
-                            preserveScroll: true,
-                            onSuccess: () => booking.reset(),
-                        })
-                    "
-                >
-                    <h3>
-                        Book service: {{ trip.program?.[booking.line]?.name }}
-                    </h3>
-                    <div class="flow-form">
-                        <label
-                            >Vendor<input
-                                v-model="booking.vendor"
-                                required /></label
-                        ><label
-                            >Net cost (USD)<input
-                                type="number"
-                                step="0.01"
-                                min="0.01"
-                                :value="booking.cost_cents / 100"
-                                @input="
-                                    booking.cost_cents = Math.round(
-                                        Number(
-                                            ($event.target as HTMLInputElement)
-                                                .value,
-                                        ) * 100,
-                                    )
-                                "
-                                required /></label
-                        ><label
-                            >Confirmation no.<input
-                                v-model="booking.confirmation"
-                                required /></label
-                        ><label
-                            >Pay by<input
-                                v-model="booking.due"
-                                type="date"
-                                required
-                        /></label>
-                    </div>
-                    <p
-                        v-for="(error, key) in booking.errors"
-                        :key="key"
-                        class="flow-error"
-                    >
-                        {{ error }}
-                    </p>
-                    <button
-                        class="flow-button primary"
-                        :disabled="booking.processing"
-                    >
-                        Mark booked
-                    </button>
-                </form>
-                <form
-                    v-if="
-                        can('accounting.bills.update') &&
-                        schedule.installments.length
-                    "
-                    @submit.prevent="
-                        schedule.post(update.url(trip.id), {
-                            preserveScroll: true,
-                            onSuccess: () => schedule.reset(),
-                        })
-                    "
-                >
-                    <h3>Vendor installments</h3>
-                    <div
-                        v-for="(payment, i) in schedule.installments"
-                        :key="i"
-                        class="flow-form"
-                    >
-                        <label
-                            >Amount (USD)<input
-                                type="number"
-                                step="0.01"
-                                :value="payment.amount_cents / 100"
-                                @input="
-                                    payment.amount_cents = Math.round(
-                                        Number(
-                                            ($event.target as HTMLInputElement)
-                                                .value,
-                                        ) * 100,
-                                    )
-                                " /></label
-                        ><label
-                            >Due<input
-                                type="date"
-                                v-model="payment.due" /></label
-                        ><button
-                            type="button"
-                            class="flow-button"
-                            @click="schedule.installments.splice(i, 1)"
-                        >
-                            Remove
-                        </button>
-                    </div>
-                    <button
-                        type="button"
-                        class="flow-button"
-                        @click="
-                            schedule.installments.push({
-                                amount_cents: 0,
-                                due: trip.arrival ?? '',
-                            })
-                        "
-                    >
-                        + Installment</button
-                    ><button
-                        class="flow-button primary"
-                        :disabled="schedule.processing"
-                    >
-                        Save installments
-                    </button>
-                    <p
-                        v-for="(error, key) in schedule.errors"
-                        :key="key"
-                        class="flow-error"
-                    >
-                        {{ error }}
-                    </p>
-                </form>
-                <p
-                    v-for="(error, key) in vendorPay.errors"
-                    :key="key"
-                    class="flow-error"
-                >
-                    {{ error }}
-                </p>
-            </div>
-            <div v-if="can('seeCost')" class="trip-total trip-small">
-                <div>
-                    Trip price <b>{{ money(trip.price_cents) }}</b> − costs
-                    booked so far <b>{{ money(bookedCostsCents) }}</b> =
-                    <b>{{ money(trip.price_cents - bookedCostsCents) }}</b>
-                    profit
-                </div>
-                <span
-                    v-if="bookedCostsCents && trip.price_cents"
-                    class="sales-badge"
-                    :class="
-                        bookedCostsCents / trip.price_cents > 0.85
-                            ? 'stage-red'
-                            : 'stage-green'
-                    "
-                    >Margin
-                    {{
-                        (
-                            (1 - bookedCostsCents / trip.price_cents) *
-                            100
-                        ).toFixed(1)
-                    }}%</span
-                >
-                <span v-else class="flow-muted"
-                    >Margin appears after the first booking</span
-                >
-            </div>
-            <div class="trip-total trip-small">
-                <span v-if="trip.confirmation_ready"
-                    >Paid in full and every service is booked.</span
-                >
-                <span v-else class="flow-muted"
-                    >Confirmation letter — ready when the client has paid
-                    everything and every service is booked.</span
-                >
-                <button
-                    v-if="
-                        trip.confirmation_ready && can('trips.confirmed.export')
-                    "
-                    class="flow-button primary"
-                    @click="openDocument('confirmation')"
-                >
-                    Confirmation letter (PDF)
-                </button>
-            </div>
-        </section>
-        <section
-            v-if="!trip.order_code || !can('seeAcc')"
-            class="flow-card no-print"
-        >
-            <h2>
-                6. Accounting — invoice{{
-                    trip.invoice_code ? ' ' + trip.invoice_code : ''
-                }}, vendor bills &amp; profit
-                <span class="hint">Accounting &amp; GM</span>
-            </h2>
-            <div class="flow-body">
-                <div class="lead-lock">
-                    <FlowIcon name="lock" :size="16" />{{
-                        !trip.order_code
-                            ? 'Opens after the down payment is confirmed and the Sales Order is created.'
-                            : 'Invoices, vendor bills and profit are visible to Accounting and the GM.'
-                    }}
-                </div>
-            </div>
-        </section>
-        <section v-if="trip.order_code && can('seeAcc')" class="flow-card">
-            <h2>
-                6. Accounting — invoice {{ trip.invoice_code || 'pending' }},
-                vendor bills &amp; profit
-                <span class="hint">Accounting &amp; GM</span>
-            </h2>
-            <div class="flow-body accounting-summary">
-                <article class="accounting-kpi">
-                    <span>Customer</span>
-                    <strong
-                        >${{
-                            (confirmedPaymentsCents / 100).toLocaleString()
-                        }}</strong
-                    >
-                    <small
-                        >received of ${{
-                            (trip.price_cents / 100).toLocaleString()
-                        }}
-                        · outstanding ${{
-                            (
-                                Math.max(
-                                    0,
-                                    trip.price_cents - confirmedPaymentsCents,
-                                ) / 100
-                            ).toLocaleString()
-                        }}</small
-                    >
-                </article>
-                <article class="accounting-kpi">
-                    <span>Vendors</span>
-                    <strong
-                        >${{
-                            (
-                                Math.max(
-                                    0,
-                                    bookedCostsCents - paidVendorCents,
-                                ) / 100
-                            ).toLocaleString()
-                        }}</strong
-                    >
-                    <small
-                        >still to pay ·
-                        {{
-                            paidVendorCents >= bookedCostsCents &&
-                            bookedLines.length
-                                ? 'all booked bills paid'
-                                : `${bookedLines.length} booked service(s)`
-                        }}{{
-                            (trip.program || []).length > bookedLines.length
-                                ? ` · ${(trip.program || []).length - bookedLines.length} not booked`
-                                : ''
-                        }}</small
-                    >
-                </article>
-                <article class="accounting-kpi">
-                    <span>Trip profit</span>
-                    <strong
-                        :class="{
-                            'profit-low':
-                                trip.price_cents > 0 &&
-                                (trip.price_cents - bookedCostsCents) /
-                                    trip.price_cents <
-                                    0.15,
-                        }"
-                        >${{
-                            (
-                                (trip.price_cents - bookedCostsCents) /
-                                100
-                            ).toLocaleString()
-                        }}</strong
-                    >
-                    <small
-                        >${{ (trip.price_cents / 100).toLocaleString() }} trip
-                        price − ${{ (bookedCostsCents / 100).toLocaleString() }}
-                        booked services ·
-                        {{
-                            trip.price_cents
-                                ? (
-                                      ((trip.price_cents - bookedCostsCents) /
-                                          trip.price_cents) *
-                                      100
-                                  ).toFixed(1)
-                                : '0.0'
-                        }}%{{
-                            bookedLines.length < (trip.program || []).length
-                                ? ' · not all booked yet'
-                                : ''
-                        }}</small
-                    >
-                </article>
-            </div>
-            <div class="flow-scroll">
-                <table class="flow-table">
-                    <thead>
-                        <tr>
-                            <th>Vendor bill</th>
-                            <th>Service</th>
-                            <th>Amount</th>
-                            <th>Pay by</th>
-                            <th>Status</th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <template
-                            v-for="(line, index) in trip.program || []"
-                            :key="index"
-                        >
-                            <tr v-if="line.status === 'booked'">
-                                <td>
-                                    <b>{{ line.vendor }}</b>
-                                    <div class="flow-muted">
-                                        {{ line.bill_code }}
-                                    </div>
-                                </td>
-                                <td>
-                                    {{ line.name }}
-                                    <div class="flow-muted">
-                                        {{
-                                            line.kind === 'hotel'
-                                                ? `${line.date} → ${line.end}`
-                                                : line.date
-                                        }}
-                                    </div>
-                                </td>
-                                <td>
-                                    ${{
-                                        (
-                                            (line.cost_cents || 0) / 100
-                                        ).toLocaleString()
-                                    }}
-                                </td>
-                                <td>
-                                    {{ line.installments?.[0]?.due || '—' }}
-                                </td>
-                                <td>
-                                    {{
-                                        line.installments?.every(
-                                            (item) => item.paid,
-                                        )
-                                            ? 'Paid'
-                                            : 'Unpaid / partial'
-                                    }}
-                                </td>
-                                <td>
-                                    <button
-                                        v-if="
-                                            can('accounting.bills.pay') &&
-                                            line.installments?.some(
-                                                (item) => !item.paid,
-                                            )
-                                        "
-                                        class="flow-button primary"
-                                        :disabled="vendorPay.processing"
-                                        @click="
-                                            payVendor(
-                                                index,
-                                                line.installments.findIndex(
-                                                    (item) => !item.paid,
-                                                ),
-                                            )
-                                        "
-                                    >
-                                        Pay next
-                                    </button>
-                                </td>
-                            </tr>
-                        </template>
-                        <tr v-if="bookedLines.length === 0">
-                            <td colspan="6" class="flow-empty">
-                                No vendor bills yet. Reservation books services
-                                to create bills.
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-        </section>
-        <section
-            v-if="can('trips.orders.close') && trip.stage === 'booked'"
-            class="flow-card flow-body no-print"
-        >
-            <h2>Close trip</h2>
-            <p>
-                {{
-                    trip.all_paid && trip.trip_ended
-                        ? 'The trip is over and all payments are settled.'
-                        : 'Close after the trip is over and all customer and vendor payments are settled.'
-                }}
-            </p>
-            <button
-                class="flow-button primary"
-                :disabled="
-                    action.processing || !trip.all_paid || !trip.trip_ended
-                "
-                @click="run('close')"
-            >
-                Close → Confirmed Trip
-            </button>
-        </section>
+        <TripReservation
+            :trip="trip"
+            :permissions="permissions"
+            :vendors="reservationVendors"
+            :partners="reservationPartners"
+            :hotels="hotels"
+            :activities="activities"
+            :booked-costs-cents="bookedCostsCents"
+            @confirmation="openDocument('confirmation')"
+        />
+        <TripAccounting
+            :trip="trip"
+            :permissions="permissions"
+            :expenses="tripExpenses"
+            :vendors="accountingVendors"
+        />
         <section v-if="trip.stage === 'completed'" class="flow-card no-print">
             <h2>
                 <FlowIcon name="check" :size="16" /> Confirmed trip — trip
@@ -2820,6 +1950,7 @@ const printDocument = () => window.print();
                     : 'Confirmation letter'
             "
             class="trip-document"
+            :class="{ 'trip-quotation': documentMode === 'quotation' }"
             @close="copyFeedback = 'Copy text'"
         >
             <header class="trip-document-actions">
@@ -2854,15 +1985,20 @@ const printDocument = () => window.print();
                     </button>
                 </div>
             </header>
-            <article ref="documentContent" class="flow-body">
+            <article
+                v-if="documentMode === 'quotation'"
+                ref="documentContent"
+                class="flow-body"
+            >
+                <QuotationDocument
+                    :trip="trip"
+                    :company-name="page.props.system.company_name"
+                    :issued-at="quotationIssuedAt"
+                />
+            </article>
+            <article v-else class="flow-body trip-confirmation">
                 <CompanyDocumentHeader />
-                <h2>
-                    {{
-                        documentMode === 'quotation'
-                            ? 'Quotation L-' + trip.id
-                            : 'Confirmation letter ' + trip.order_code
-                    }}
-                </h2>
+                <h2>Confirmation letter {{ trip.order_code }}</h2>
                 <p>{{ trip.name }} · {{ trip.destination }}</p>
                 <p>
                     {{ trip.arrival }} → {{ trip.departure }} ·
@@ -2876,9 +2012,7 @@ const printDocument = () => window.print();
                             <th>City</th>
                             <th>Dates</th>
                             <th>Rooms / travelers</th>
-                            <th v-if="documentMode === 'confirmation'">
-                                Confirmation
-                            </th>
+                            <th>Confirmation</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -2890,7 +2024,7 @@ const printDocument = () => window.print();
                                 }}{{ line.end ? ' → ' + line.end : '' }}
                             </td>
                             <td>{{ line.rooms || line.pax }}</td>
-                            <td v-if="documentMode === 'confirmation'">
+                            <td>
                                 {{ line.confirmation || '—' }}
                             </td>
                         </tr>
@@ -2925,9 +2059,7 @@ const printDocument = () => window.print();
                 </div>
                 <p>
                     <b>Trip price {{ money(trip.price_cents) }}</b
-                    ><span v-if="documentMode === 'confirmation'">
-                        · Paid in full</span
-                    >
+                    > · Paid in full
                 </p>
                 <CompanyDocumentFooter />
             </article>
@@ -2973,41 +2105,6 @@ const printDocument = () => window.print();
 .lead-lock svg {
     flex: none;
     color: #9f1820;
-}
-.accounting-summary {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
-}
-.accounting-kpi {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    padding: 14px;
-    border: 1px solid #e5e7eb;
-    border-radius: 10px;
-    background: #fff;
-}
-.accounting-kpi span {
-    color: #6b7280;
-    font-size: 12px;
-    font-weight: 600;
-}
-.accounting-kpi strong {
-    color: #166534;
-    font-size: 20px;
-}
-.accounting-kpi strong.profit-low {
-    color: #b91c1c;
-}
-.accounting-kpi small {
-    color: #6b7280;
-    font-size: 11px;
-}
-@media (max-width: 760px) {
-    .accounting-summary {
-        grid-template-columns: 1fr;
-    }
 }
 .lead-viewing {
     display: flex;
@@ -3245,15 +2342,6 @@ td .sales-actions {
 .template-footer {
     border-top-style: dashed;
 }
-.reservation-batches {
-    background: #fafbfc;
-    font-size: 12px;
-}
-.reservation-batches > div {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
 .followup-form {
     padding: 10px 12px;
     border: 1px solid #e8eaef;
@@ -3319,6 +2407,9 @@ td .sales-actions {
 .trip-document::backdrop {
     background: #1f243380;
 }
+.trip-quotation {
+    width: min(942px, calc(100% - 24px));
+}
 .trip-document-actions {
     position: sticky;
     top: 0;
@@ -3334,16 +2425,16 @@ td .sales-actions {
 .trip-document article {
     overflow-x: auto;
 }
-.trip-document article h2 {
+.trip-confirmation h2 {
     font-size: 22px;
     font-weight: 700;
     margin-top: 10px;
 }
-.trip-document article h3 {
+.trip-confirmation h3 {
     margin-top: 14px;
     font-weight: 700;
 }
-.trip-document article table {
+.trip-confirmation table {
     margin-block: 12px;
 }
 @media print {

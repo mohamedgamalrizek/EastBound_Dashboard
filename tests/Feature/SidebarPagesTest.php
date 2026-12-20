@@ -69,12 +69,22 @@ it('lets reservation manage the hotel catalog while sales can only read it', fun
     $this->assertDatabaseHas('hotels', ['name' => 'New hotel', 'city' => 'Luxor']);
 });
 
-it('shows only open quotations and never exposes internal program costs to sales', function () {
+it('shows the sales rep’s quotations after handover without exposing program costs', function () {
     $rep = User::factory()->create(['role' => 'rep']);
     $open = Trip::factory()->create(['owner_id' => $rep->id, 'stage' => 'quotation', 'program' => [['cost_cents' => 99999]]]);
     Trip::factory()->create(['owner_id' => $rep->id, 'stage' => 'completed']);
+    $closed = Trip::factory()->create(['owner_id' => $rep->id, 'stage' => 'completed', 'order_code' => 'SO-CLOSED', 'program' => [['status' => 'booked', 'cost_cents' => 99998]]]);
+    Trip::factory()->create(['stage' => 'completed', 'order_code' => 'SO-OTHER']);
     Trip::factory()->create(['stage' => 'quotation']);
-    $this->actingAs($rep)->get(route('trips.index', ['view' => 'quotations']))->assertOk()->assertInertia(fn (Assert $page) => $page->component('SalesQueue')->has('trips.data', 1)->where('trips.data.0.id', $open->id)->missing('trips.data.0.cost_cents')->missing('trips.data.0.program'));
+    $this->actingAs($rep)->get(route('trips.index', ['view' => 'quotations']))->assertOk()->assertInertia(fn (Assert $page) => $page
+        ->component('SalesQueue')
+        ->has('trips.data', 2)
+        ->where('trips.data.0.id', $closed->id)
+        ->missing('trips.data.0.cost_cents')
+        ->missing('trips.data.0.program')
+        ->where('trips.data.1.id', $open->id)
+        ->missing('trips.data.1.cost_cents')
+        ->missing('trips.data.1.program'));
 });
 
 it('supports direct receipt confirmation and creates one customer invoice', function () {
@@ -86,12 +96,25 @@ it('supports direct receipt confirmation and creates one customer invoice', func
 });
 
 it('keeps extra trip expenses separate from overhead and freezes closed trips', function () {
+    Storage::fake('local');
     $trip = Trip::factory()->create(['order_code' => 'SO-1', 'stage' => 'booked']);
     $data = ['trip_id' => $trip->id, 'vendor' => 'Transfer company', 'category' => 'Trip extra', 'date' => today()->toDateString(), 'description' => 'Flight delay transfer', 'amount_cents' => 12550];
-    $this->actingAs(User::factory()->create(['role' => 'accounting']))->post(route('accounting.expense'), $data)->assertSessionHasNoErrors()->assertRedirect();
+    $this->actingAs(User::factory()->create(['role' => 'accounting']))->post(route('accounting.expense'), [
+        ...$data, 'receipt' => UploadedFile::fake()->create('transfer.pdf', 10, 'application/pdf'),
+    ])->assertSessionHasNoErrors()->assertRedirect();
     $this->get(route('accounting.index', ['view' => 'report']))->assertInertia(fn (Assert $page) => $page->has('expenses', 0)->where('trips.0.extras.0.amount_cents', 12550));
+    $this->get(route('trips.show', $trip))->assertInertia(fn (Assert $page) => $page
+        ->has('tripExpenses', 1)
+        ->where('tripExpenses.0.amount_cents', 12550)
+        ->where('tripExpenses.0.receipt_name', 'transfer.pdf')
+        ->missing('tripExpenses.0.receipt_path')
+        ->where('accountingVendors', ['Transfer company']));
+    $otherTrip = Trip::factory()->create(['order_code' => 'SO-2', 'stage' => 'booked']);
+    $this->get(route('trips.show', $otherTrip))->assertInertia(fn (Assert $page) => $page->has('tripExpenses', 0));
     $this->assertDatabaseHas('vendors', ['name' => 'Transfer company']);
     $trip->forceFill(['stage' => 'completed'])->save();
     $this->post(route('accounting.expense'), $data)->assertConflict();
     $this->assertDatabaseCount('company_expenses', 1);
+    $this->actingAs(User::factory()->create(['role' => 'reservation']))
+        ->get(route('trips.show', $trip))->assertInertia(fn (Assert $page) => $page->has('tripExpenses', 0)->has('accountingVendors', 0));
 });

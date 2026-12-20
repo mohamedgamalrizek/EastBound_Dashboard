@@ -1,0 +1,122 @@
+.quotation-document {
+    max-width: 900px;
+    margin-inline: auto;
+    color: #1f2433;
+    font:
+        14px/1.5 Arial,
+        sans-serif;
+}
+
+.quotation-document header,
+.quotation-total {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+}
+
+.quotation-document header {
+    gap: 12px;
+}
+
+.quotation-document h2 {
+    margin: 0.83em 0;
+    font-size: 1.5em;
+    font-weight: bold;
+}
+
+.quotation-document h3 {
+    margin: 22px 0 4px;
+    font-size: 1.17em;
+    font-weight: bold;
+}
+
+.quotation-document h4 {
+    margin: 18px 0 0;
+    font-size: 1em;
+    font-weight: bold;
+}
+
+.quotation-document table {
+    width: 100%;
+    margin: 6px 0;
+    border-collapse: collapse;
+}
+
+.quotation-document td,
+.quotation-document th {
+    padding: 6px 8px;
+    border: 1px solid #ddd;
+    text-align: left;
+}
+
+.quotation-document th,
+.quotation-document b {
+    font-weight: bold;
+}
+
+.quotation-small {
+    font-size: 12px;
+}
+
+.quotation-muted {
+    color: #6b7280;
+}
+
+.quotation-client {
+    text-align: right;
+}
+
+.quotation-document .quotation-itinerary-heading {
+    margin-bottom: 6px;
+}
+
+.quotation-day {
+    display: flex;
+    gap: 14px;
+    padding: 10px 0;
+    border-bottom: 1px solid #eceef2;
+}
+
+.quotation-day-label {
+    min-width: 86px;
+}
+
+.quotation-day-label b,
+.quotation-total-price {
+    color: #9f1820;
+}
+
+.quotation-day-detail {
+    margin-top: 2px;
+}
+
+.quotation-total {
+    align-items: center;
+    gap: 10px;
+    margin-top: 22px;
+    padding: 14px 16px;
+    border-radius: 10px;
+    background: #fdf2f3;
+}
+
+.quotation-total-price {
+    font-size: 24px;
+    font-weight: 700;
+}
+
+.quotation-notes {
+    margin: 16px 0 1em;
+}
+
+@media print {
+    .quotation-document {
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+    }
+
+    .quotation-day,
+    .quotation-total,
+    .quotation-document tr {
+        break-inside: avoid;
+    }
+}

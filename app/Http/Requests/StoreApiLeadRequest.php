@@ -30,7 +30,7 @@ class StoreApiLeadRequest extends FormRequest
             'website' => 'nullable|string|max:255', 'language' => ['nullable', Rule::in(['English', 'Spanish', 'Italian', 'French'])],
             'country' => 'nullable|string|max:100', 'campaign_source' => 'nullable|string|max:255', 'subject' => 'nullable|string|max:255',
             'destinations' => 'nullable|string|max:255', 'from_date' => 'nullable|date_format:Y-m-d', 'to_date' => 'nullable|date_format:Y-m-d',
-            'duration' => 'nullable|integer|min:0|max:3661', 'adults' => 'nullable|integer|min:1|max:1000', 'children' => 'nullable|integer|min:0|max:1000',
+            'duration' => 'nullable|integer|min:0|max:3661', 'adults' => 'nullable|integer|min:0|max:1000', 'children' => 'nullable|integer|min:0|max:1000',
             'budget' => 'nullable|string|max:100', 'budget_amount' => $money, 'value' => $money, 'comments' => 'nullable|string|max:10000',
             'created_at' => 'nullable|date_format:Y-m-d H:i:s|after_or_equal:1900-01-01 00:00:00|before_or_equal:now',
             'hotel_level' => ['nullable', Rule::in(['5 Stars Luxury', '4 Stars Superior', 'Boutique / Nile Cruise'])],

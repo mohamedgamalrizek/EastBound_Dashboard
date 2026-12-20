@@ -10,6 +10,7 @@ import {
     relativeTime,
     type InboxItem,
 } from '@/composables/useInbox';
+withDefaults(defineProps<{ showAll?: boolean }>(), { showAll: true });
 const { items, unread, loading, busy, error, load, mark, open } = useInbox(8);
 const expanded = ref(false),
     root = ref<HTMLElement | null>(null),
@@ -119,7 +120,7 @@ async function visit(item: InboxItem) {
                 </article>
             </div>
             <footer>
-                <Link :href="index()" @click="expanded = false"
+                <Link v-if="showAll" :href="index()" @click="expanded = false"
                     >View all notifications <span>→</span></Link
                 ><small>Internal updates · refreshes every minute</small>
             </footer>

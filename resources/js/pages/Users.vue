@@ -27,10 +27,21 @@ const form = useForm({
     team: '',
 });
 const editing = ref<number | null>(null);
-const edit = useForm({ role: 'rep', team: '', active: true });
+const edit = useForm({
+    name: '',
+    email: '',
+    password: '',
+    password_confirmation: '',
+    role: 'rep',
+    team: '',
+    active: true,
+});
 const saved = ref(false);
 function start(user: Account) {
     editing.value = user.id;
+    edit.name = user.name;
+    edit.email = user.email;
+    edit.reset('password', 'password_confirmation');
     edit.role = user.role;
     edit.team = user.team || '';
     edit.active = user.active;
@@ -51,6 +62,7 @@ function save() {
                 editing.value = null;
                 saved.value = true;
             },
+            onFinish: () => edit.reset('password', 'password_confirmation'),
         });
 }
 </script>
@@ -148,9 +160,10 @@ function save() {
                                         user.id !== page.props.auth.user.id
                                     "
                                     class="flow-button"
+                                    :disabled="edit.processing"
                                     @click="start(user)"
                                 >
-                                    Edit access</button
+                                    Edit account</button
                                 ><span
                                     v-else-if="
                                         user.id === page.props.auth.user.id
@@ -165,8 +178,45 @@ function save() {
             </div>
         </section>
         <section v-if="editing" class="flow-card">
-            <h2>Edit account access</h2>
+            <h2>Edit account</h2>
             <form class="flow-body" @submit.prevent="save">
+                <div class="flow-form">
+                    <label>
+                        Name
+                        <input v-model="edit.name" required autocomplete="name" />
+                    </label>
+                    <label>
+                        Email
+                        <input
+                            v-model="edit.email"
+                            type="email"
+                            required
+                            autocomplete="email"
+                        />
+                    </label>
+                    <label>
+                        New password (optional)
+                        <input
+                            v-model="edit.password"
+                            type="password"
+                            minlength="12"
+                            autocomplete="new-password"
+                        />
+                    </label>
+                    <label>
+                        Confirm new password
+                        <input
+                            v-model="edit.password_confirmation"
+                            type="password"
+                            :required="!!edit.password"
+                            autocomplete="new-password"
+                        />
+                    </label>
+                </div>
+                <p class="flow-muted">
+                    A new email address must be verified before the user can
+                    access the workspace.
+                </p>
                 <div class="flow-form">
                     <label
                         >Role<select v-model="edit.role">
@@ -198,11 +248,15 @@ function save() {
                         class="flow-button primary"
                         :disabled="edit.processing"
                     >
-                        Save access</button
+                        Save account</button
                     ><button
                         type="button"
                         class="flow-button"
-                        @click="editing = null"
+                        :disabled="edit.processing"
+                        @click="
+                            editing = null;
+                            edit.reset('password', 'password_confirmation');
+                        "
                     >
                         Cancel
                     </button>

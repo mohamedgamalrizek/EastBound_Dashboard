@@ -46,6 +46,11 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
         return $this->accessRole?->profile ?? 'none';
     }
 
+    public function usesB2bStaffPortal(): bool
+    {
+        return in_array($this->workflowRole(), AccessRole::B2B_STAFF_PROFILES, true);
+    }
+
     public function accessPermissions(): array
     {
         $role = $this->accessRole;

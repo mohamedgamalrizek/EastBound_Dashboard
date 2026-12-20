@@ -24,9 +24,6 @@ class DashboardController extends Controller
             return redirect()->to($landing);
         }
         $role = $user->workflowRole() === 'ceo' ? 'gm' : $user->workflowRole();
-        if ($role === 'b2bmanager' && $user->can('b2b.overview.view')) {
-            return to_route('b2b.index', ['view' => 'overview']);
-        }
         if ($role === 'b2b' && $user->can('partner.packages.view')) {
             return to_route('b2b.index', ['view' => 'packages']);
         }

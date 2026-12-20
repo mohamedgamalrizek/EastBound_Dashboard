@@ -68,7 +68,7 @@ X-App-Key: YOUR_KEY_FROM_SETTINGS
 | from_date | لا | YYYY-MM-DD → Arrival |
 | to_date | لا | YYYY-MM-DD، بعد الوصول عند إرسال التاريخين → Departure |
 | duration | لا | عدد صحيح من 0 إلى 3661؛ أيام الرحلة شاملة يومي الوصول والمغادرة؛ تُحسب عند توفر التاريخين، ولو أُرسلت معهما يجب أن تطابقهما |
-| adults | لا | عدد صحيح من 1 إلى 1000 |
+| adults | لا | عدد صحيح من 0 إلى 1000 |
 | children | لا | عدد صحيح من 0 إلى 1000؛ الافتراضي 0 |
 | budget | لا | وصف نصي حتى 100 حرف مثل high؛ يظهر كـSource budget، وليس مبلغًا |
 | budget_amount | لا | ميزانية العميل بالدولار → Client budget؛ الافتراضي 0 |

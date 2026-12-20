@@ -26,7 +26,7 @@ const steps = [
     [
         'Down Payment Confirmed',
         'Accounting',
-        'Confirm the first payment to create the Customer, Sales Order and invoice automatically.',
+        'Confirm the first payment to create the Sales Order and invoice automatically.',
     ],
     [
         'Booking & Costs — الحجز والتكلفة',
@@ -41,7 +41,7 @@ const steps = [
     [
         'Confirmed Trip',
         'Accounting',
-        'After departure and settlement of customer and vendor payments, close the file.',
+        'After the trip ends and all customer and vendor payments are settled, close the file to list the customer in Customers.',
     ],
 ];
 </script>

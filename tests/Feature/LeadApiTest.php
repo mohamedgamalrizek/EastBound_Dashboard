@@ -54,7 +54,7 @@ it('creates a new lead for every valid submission even with an old idempotency h
 it('validates supplied dates totals and workflow fields', function () {
     $this->withHeader('X-App-Key', configureLeadApiKey());
     $this->postJson(route('api.v1.leads.store'), ['email' => 'invalid', 'from_date' => 'invalid'])->assertUnprocessable()->assertJsonValidationErrors(['email', 'from_date']);
-    $this->postJson(route('api.v1.leads.store'), leadApiPayload(['duration' => 8, 'value' => '25.009', 'adults' => 0, 'children' => -1, 'owner_id' => 1, 'stage' => 'completed']))->assertUnprocessable()->assertJsonValidationErrors(['duration', 'value', 'adults', 'children', 'owner_id', 'stage']);
+    $this->postJson(route('api.v1.leads.store'), leadApiPayload(['duration' => 8, 'value' => '25.009', 'adults' => -1, 'children' => -1, 'owner_id' => 1, 'stage' => 'completed']))->assertUnprocessable()->assertJsonValidationErrors(['duration', 'value', 'adults', 'children', 'owner_id', 'stage']);
     $this->postJson(route('api.v1.leads.store'), leadApiPayload(['to_date' => '2026-10-01', 'language' => 'Invalid', 'created_at' => '2099-01-01 00:00:00']))->assertUnprocessable()->assertJsonValidationErrors(['to_date', 'language', 'created_at']);
     expect(Trip::count())->toBe(0);
 });
@@ -97,6 +97,15 @@ it('accepts a duration below two days when trip dates are incomplete', function 
 
     expect(Trip::sole()->requested_duration)->toBe($duration);
 })->with([0, 1]);
+
+it('preserves an explicitly submitted adult count of zero', function () {
+    $this->withHeader('X-App-Key', configureLeadApiKey())
+        ->postJson(route('api.v1.leads.store'), ['adults' => 0, 'children' => 2])
+        ->assertCreated();
+
+    $lead = Trip::sole();
+    expect($lead->adults)->toBe(0)->and($lead->children)->toBe(2);
+});
 
 it('handles optional fields and computes the duration when omitted', function () {
     $body = array_diff_key(leadApiPayload(), array_flip(['duration', 'children', 'budget', 'value', 'campaign_source', 'created_at', 'comments']));

@@ -15,6 +15,8 @@ use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Laravel\Fortify\Features;
 use Laravel\Fortify\Fortify;
+use Laravel\Passkeys\Contracts\PasskeyUser;
+use Laravel\Passkeys\Passkeys;
 
 class FortifyServiceProvider extends ServiceProvider
 {
@@ -34,9 +36,23 @@ class FortifyServiceProvider extends ServiceProvider
         Fortify::authenticateUsing(function (Request $request): ?User {
             $login = $request->string('email')->lower()->toString();
             $user = User::where('email', $login)->first() ?? User::where('username', $login)->first();
+            $staffPortal = $request->routeIs('b2b.login.store');
 
-            return $user && $user->active && Hash::check($request->input('password'), $user->password) ? $user : null;
+            if (! $user || ! $user->active || ! $user->accessRole || $user->usesB2bStaffPortal() !== $staffPortal || ! Hash::check($request->input('password'), $user->password)) {
+                return null;
+            }
+
+            $request->session()->put('login.b2b_staff', $staffPortal);
+            if ($staffPortal) {
+                $request->session()->forget('url.intended');
+            }
+
+            return $user;
         });
+        Passkeys::authorizeLoginUsing(fn (Request $request, PasskeyUser $user): bool => $user instanceof User
+            && $user->active
+            && $user->accessRole
+            && ! $user->usesB2bStaffPortal());
         $this->configureActions();
         $this->configureViews();
         $this->configureRateLimiting();

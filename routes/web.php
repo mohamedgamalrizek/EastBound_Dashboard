@@ -17,10 +17,24 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 use Inertia\Response;
+use Laravel\Fortify\Http\Controllers\AuthenticatedSessionController;
 
 Route::get('/', function (): RedirectResponse {
     return to_route('login');
 })->name('home');
+
+Route::middleware('guest:web')->group(function (): void {
+    Route::inertia('b2b/login', 'auth/B2bLogin')->name('b2b.login');
+    Route::post('b2b/login', [AuthenticatedSessionController::class, 'store'])
+        ->middleware('throttle:login')->name('b2b.login.store');
+});
+
+Route::post('b2b/logout', function (Request $request, AuthenticatedSessionController $session): RedirectResponse {
+    abort_unless($request->user()->usesB2bStaffPortal(), 403);
+    $session->destroy($request);
+
+    return to_route('b2b.login');
+})->middleware('auth:web')->name('b2b.logout');
 
 Route::get('website-assets/logo/{filename}', [WebsiteStudioController::class, 'logo'])
     ->where('filename', '[A-Za-z0-9]+\.(png|jpg|jpeg|webp)')

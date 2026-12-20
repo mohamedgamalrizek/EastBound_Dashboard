@@ -10,6 +10,8 @@ class AccessRole extends Model
 {
     use HasFactory;
 
+    public const B2B_STAFF_PROFILES = ['b2bmanager', 'b2bsales'];
+
     protected function casts(): array
     {
         return ['permissions' => 'array', 'matrix_permissions' => 'array', 'read_only' => 'boolean', 'system' => 'boolean'];

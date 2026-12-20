@@ -24,6 +24,8 @@ it('completes the sales cycle and creates one order after confirming a proof', f
     $this->post($url, ['action' => 'upload', 'payment' => 0, 'proof' => UploadedFile::fake()->create('receipt.pdf', 10, 'application/pdf')])->assertRedirect();
     $path = $trip->fresh()->payments[0]['proof'];
     Storage::disk('local')->assertExists($path);
+    $this->get(route('trips.show', $trip))->assertOk()->assertDontSee($path)
+        ->assertInertia(fn ($page) => $page->where('trip.payments.0.proof_name', 'receipt.pdf'));
     $this->actingAs($accountant)->get(route('trips.proof', [$trip, 0]))->assertOk();
     $this->post($url, ['action' => 'confirm', 'payment' => 0])->assertRedirect();
     expect($trip->fresh()->stage)->toBe('sales_order')->and($trip->fresh()->order_code)->not->toBeNull()->and($trip->fresh()->invoice_code)->not->toBeNull();
@@ -67,8 +69,43 @@ it('rejects a proof and permits a replacement without creating an order', functi
     $trip = Trip::factory()->create(['owner_id' => $rep->id, 'stage' => 'accepted', 'payments' => [['label' => 'Deposit', 'amount_cents' => 10000, 'due' => '2027-05-01', 'status' => 'uploaded', 'proof' => 'old.pdf']]]);
     $this->actingAs(User::factory()->create(['role' => 'accounting']))->post(route('trips.update', $trip), ['action' => 'reject', 'payment' => 0])->assertRedirect();
     expect($trip->fresh()->order_code)->toBeNull()->and($trip->fresh()->payments[0]['status'])->toBe('due');
+    expect($trip->fresh()->payments[0])->not->toHaveKey('proof');
     $this->actingAs($rep)->post(route('trips.update', $trip), ['action' => 'upload', 'payment' => 0, 'proof' => UploadedFile::fake()->create('new.pdf', 10, 'application/pdf')])->assertRedirect();
     expect($trip->fresh()->payments[0]['status'])->toBe('uploaded');
+});
+
+it('updates due batches without modifying submitted or confirmed batches', function () {
+    $rep = User::factory()->create();
+    $confirmed = ['label' => 'Deposit', 'amount_cents' => 3000, 'due' => '2027-04-01', 'status' => 'confirmed', 'confirmed_at' => '2027-04-01T12:00:00Z'];
+    $uploaded = ['label' => 'Second batch', 'amount_cents' => 2000, 'due' => '2027-04-08', 'status' => 'uploaded', 'proof' => 'payment-proofs/receipt.pdf', 'proof_name' => 'receipt.pdf'];
+    $due = ['label' => 'Final batch', 'amount_cents' => 5000, 'due' => '2027-04-14', 'status' => 'due'];
+    $trip = Trip::factory()->for($rep, 'owner')->create([
+        'stage' => 'sales_order', 'order_code' => 'SO-1', 'price_cents' => 10000,
+        'payments' => [$confirmed, $uploaded, $due],
+    ]);
+    $url = route('trips.update', $trip);
+    $revision = $this->actingAs($rep)->get(route('trips.show', $trip))->inertiaProps('trip.payment_revision');
+    $batches = [
+        ['label' => 'Deposit', 'amount_cents' => 3000, 'due' => '2027-04-01'],
+        ['label' => 'Second batch', 'amount_cents' => 2000, 'due' => '2027-04-08'],
+        ['label' => 'Third batch', 'amount_cents' => 4000, 'due' => '2027-04-14'],
+        ['label' => 'Fourth batch', 'amount_cents' => 1000, 'due' => '2027-04-20'],
+    ];
+    $changedUploaded = $batches;
+    $changedUploaded[1]['due'] = '2027-04-09';
+    $this->post($url, ['action' => 'plan', 'payments' => $changedUploaded])->assertSessionHasErrors('payments');
+    expect($trip->fresh()->payments)->toBe([$confirmed, $uploaded, $due]);
+
+    $this->post($url, ['action' => 'plan', 'payments' => $batches, 'payment_revision' => $revision])
+        ->assertSessionHasNoErrors()->assertRedirect();
+    expect($trip->fresh()->payments)->toBe([
+        $confirmed, $uploaded, [...$batches[2], 'status' => 'due'], [...$batches[3], 'status' => 'due'],
+    ]);
+
+    $this->actingAs(User::factory()->create(['role' => 'accounting']))
+        ->post($url, ['action' => 'confirm', 'payment' => 2, 'payment_revision' => $revision])
+        ->assertSessionHasErrors('payment');
+    expect($trip->fresh()->payments[2]['status'])->toBe('due');
 });
 
 it('renders sales pages and keeps private storage paths out of responses', function () {

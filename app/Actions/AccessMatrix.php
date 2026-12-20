@@ -60,6 +60,9 @@ class AccessMatrix
         $effective = $role->read_only ? array_intersect($legacy, ['seeCost', 'seePlan', 'seeAcc']) : $legacy;
 
         return array_column(array_filter(self::actions(), function (array $action) use ($role, $legacy, $effective): bool {
+            if (! self::allowsScope($role->profile, $action['key'])) {
+                return false;
+            }
             if ($role->read_only && ! $action['read']) {
                 return false;
             }
@@ -80,6 +83,16 @@ class AccessMatrix
 
     public static function allowsScope(string $profile, string $permission): bool
     {
+        if (in_array($profile, AccessRole::B2B_STAFF_PROFILES, true)) {
+            if (Str::startsWith($permission, ['b2b.bookings.', 'b2b.packages.', 'b2b.partners.', 'account.', 'notifications.'])) {
+                return true;
+            }
+
+            return $profile === 'b2bmanager'
+                ? Str::startsWith($permission, 'b2b.overview.')
+                : in_array($permission, ['dashboard.view', 'insights.profile.view', 'flow.view'], true);
+        }
+
         if ($profile !== 'b2b') {
             return ! str_starts_with($permission, 'partner.');
         }
@@ -108,6 +121,9 @@ class AccessMatrix
         foreach (self::rows() as $rows) {
             foreach ($rows as $row) {
                 $resource = $row['key'];
+                if ($resource === 'notifications' && $user->usesB2bStaffPortal()) {
+                    continue;
+                }
                 if (! in_array($resource.'.view', $grants, true)) {
                     continue;
                 }

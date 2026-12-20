@@ -5,11 +5,15 @@ namespace App\Http\Controllers;
 use App\Actions\AccessMatrix;
 use App\Models\AccessRole;
 use App\Models\User;
+use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -56,7 +60,21 @@ class UserAccessController extends Controller
     {
         Gate::authorize('users.update');
         abort_if($request->user()->is($user), 403, 'You cannot change your own access.');
+        if (is_string($request->input('email'))) {
+            $request->merge(['email' => Str::lower($request->input('email'))]);
+        }
+
         $data = $request->validate([
+            'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'email' => ['sometimes', 'required', 'email', 'max:255', Rule::unique(User::class)->ignore($user)],
+            'password' => [
+                'bail', 'nullable', 'string', 'min:12', 'max:255', 'confirmed', Password::defaults(),
+                function (string $attribute, string $value, Closure $fail): void {
+                    if (str_contains($value, "\0") || (config('hashing.driver') === 'bcrypt' && strlen($value) > 72)) {
+                        $fail('The password contains an unsupported character or exceeds the password length limit.');
+                    }
+                },
+            ],
             'role' => ['required', Rule::in(array_keys(AccessRole::labels()))],
             'active' => ['required', 'boolean'],
             'team' => ['nullable', 'string', 'max:255'],
@@ -72,7 +90,17 @@ class UserAccessController extends Controller
             if ($user->active && $adminKeys->contains($user->role) && (! $data['active'] || ! $adminKeys->contains($data['role'])) && ! User::where('active', true)->whereIn('role', $adminKeys)->where('id', '!=', $user->id)->exists()) {
                 throw ValidationException::withMessages(['role' => 'At least one active administrator must remain.']);
             }
-            $user->forceFill($data)->save();
+            $password = $data['password'] ?? null;
+            unset($data['password']);
+            $user->forceFill($data);
+            if ($user->isDirty('email')) {
+                $user->email_verified_at = null;
+            }
+            if ($password !== null) {
+                $user->password = Hash::make($password);
+                $user->remember_token = null;
+            }
+            $user->save();
         });
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Account saved successfully.']);

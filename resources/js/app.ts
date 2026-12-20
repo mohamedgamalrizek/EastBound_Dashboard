@@ -40,14 +40,14 @@ void createInertiaApp({
                 name === 'Trip' ||
                 name === 'B2b':
                 return FlowLayout;
-            case name === 'auth/Login':
+            case name === 'auth/Login' || name === 'auth/B2bLogin':
                 return null;
             case name === 'Welcome':
                 return null;
             case name.startsWith('auth/'):
                 return AuthLayout;
             case name.startsWith('settings/'):
-                return [AppLayout, SettingsLayout];
+                return [FlowLayout, SettingsLayout];
             default:
                 return AppLayout;
         }

@@ -67,12 +67,12 @@ test('security page renders without two factor when feature is disabled', functi
         );
 });
 
-test('password can be updated', function () {
+test('password can be updated', function (string $page) {
     $user = User::factory()->create();
 
     $response = $this
         ->actingAs($user)
-        ->from(route('security.edit'))
+        ->from(route($page))
         ->put(route('user-password.update'), [
             'current_password' => 'password',
             'password' => 'new-password',
@@ -81,10 +81,10 @@ test('password can be updated', function () {
 
     $response
         ->assertSessionHasNoErrors()
-        ->assertRedirect(route('security.edit'));
+        ->assertRedirect(route($page));
 
     expect(Hash::check('new-password', $user->refresh()->password))->toBeTrue();
-});
+})->with(['security.edit', 'profile.edit']);
 
 test('correct password must be provided to update password', function () {
     $user = User::factory()->create();

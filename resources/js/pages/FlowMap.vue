@@ -35,7 +35,7 @@ const S = [
         'Down Payment Confirmed',
         'Accounting',
         'تراجع التحويل وتدوس ✓ Done (أو Reject فيرجع للـ Rep). ممكن تعمل Done حتى لو الفلوس وصلتلها مباشرة من غير إثبات.',
-        'أول دفعة تتأكد → الملف يتحول Sales Order بكود، والعميل يبقى Customer أساسي (WON)، والفايل بيبيّن دفع كام وفاضل كام. ويروح للـ Reservations Queue.',
+        'أول دفعة تتأكد → الملف يتحول Sales Order بكود، والفايل بيبيّن دفع كام وفاضل كام. ويروح للـ Reservations Queue.',
     ],
     [
         'Booking & Costs — الحجز والتكلفة',
@@ -53,7 +53,7 @@ const S = [
         'Confirmed Trip',
         'Accounting',
         'لما تاريخ الرحلة يخلص وكل دفعات العميل تتأكد وكل الموردين يتدفعوا → Close.',
-        'الفايل يتشال من Sales Orders ويروح لـ Confirmed Trips، وفيه كل التفاصيل: الكوتيشن، حجز الفنادق، الأنشطة، الفواتير.',
+        'الرحلة تظهر في Confirmed Trips والعميل يظهر في Customers، والكوتيشن والأوردر والحجوزات والمدفوعات تفضل موجودة في صفحاتها.',
     ],
 ];
 const M = [
@@ -119,7 +119,7 @@ const NT = [
     [
         'الحسابات تأكد أول دفعة',
         'Reservation + Sales Rep',
-        'Sales Orders + Reservations Queue + الجرس، والعميل يظهر في Customers (WON)',
+        'Sales Orders + Reservations Queue + الجرس',
     ],
     [
         'Reservation تعمل Booked',
@@ -131,7 +131,7 @@ const NT = [
     [
         'الرحلة خلصت وكل الفلوس اتدفعت',
         'Accounting',
-        'My Tasks → Close → Confirmed Trips',
+        'My Tasks → Close → Confirmed Trips وCustomers',
     ],
 ];
 </script>

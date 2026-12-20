@@ -6,6 +6,7 @@ import { index } from '@/routes/users';
 import { index as systemSettingsIndex } from '@/routes/system-settings';
 import { index as websiteStudioIndex } from '@/routes/website-studio';
 import { index as rolesIndex } from '@/routes/roles';
+import { edit as editProfile } from '@/routes/profile';
 import { index as salesIndex } from '@/routes/trips';
 const views: Record<string, string> = {
     'Reservations Queue': 'reservations',
@@ -63,6 +64,7 @@ const icons: Record<string, string> = {
     'Financial Report': 'grid',
 };
 import { index as b2bIndex } from '@/routes/b2b';
+import { logout as b2bLogout } from '@/routes/b2b';
 const b2bViews: Record<string, string> = {
     'B2B Overview': 'overview',
     'B2B Reservation check': 'reservation',
@@ -122,13 +124,13 @@ const groups = [
     {
         title: 'B2B',
         items: [
-            ['B2B Overview', 'b2bmanager,gm'],
-            ['B2B Bookings', 'b2bsales,b2bmanager,gm'],
+            ['B2B Overview', 'b2b.overview.view'],
+            ['B2B Bookings', 'b2b.bookings.view'],
             ['B2B Reservation check', 'b2b.reservation.view'],
-            ['B2B Packages', 'b2bsales,b2bmanager,gm'],
-            ['B2B Partners', 'b2bsales,b2bmanager,gm'],
-            ['Packages', 'b2b'],
-            ['My Bookings', 'b2b'],
+            ['B2B Packages', 'b2b.packages.view'],
+            ['B2B Partners', 'b2b.partners.view'],
+            ['Packages', 'partner.packages.view'],
+            ['My Bookings', 'partner.bookings.view'],
         ],
     },
     {
@@ -147,6 +149,12 @@ const groups = [
     },
 ];
 const can = (permission: string) => flow.value.permissions.includes(permission);
+const b2bStaff = computed(() =>
+    ['b2bmanager', 'b2bsales'].includes(user.value.role),
+);
+const showNotificationsPage = computed(
+    () => !b2bStaff.value && can('notifications.view'),
+);
 const menu = computed(() =>
     groups
         .map((group) => ({
@@ -189,7 +197,7 @@ const menu = computed(() =>
             <div
                 v-if="
                     can('dashboard.view') ||
-                    can('notifications.view') ||
+                    showNotificationsPage ||
                     can('insights.profile.view') ||
                     can('insights.requests.view')
                 "
@@ -198,7 +206,7 @@ const menu = computed(() =>
                 Dashboard
             </div>
             <Link
-                v-if="can('notifications.view')"
+                v-if="showNotificationsPage"
                 :href="notificationsIndex()"
                 class="flow-nav"
                 :class="{ selected: page.component === 'Notifications' }"
@@ -387,15 +395,27 @@ const menu = computed(() =>
                 >
                     <FlowIcon name="menu" /></button
                 ><span class="flow-top-spacer"></span>
-                <NotificationBell v-if="can('notifications.view')" />
+                <NotificationBell
+                    v-if="can('notifications.view')"
+                    :show-all="showNotificationsPage"
+                />
                 <div class="flow-avatar">
                     {{ user.name.slice(0, 2).toUpperCase() }}
                 </div>
                 <div>
-                    <small>Signed in as</small><strong>{{ user.name }}</strong
-                    ><small>{{ flow.roles[user.role_key] }}</small>
+                    <small>Signed in as</small>
+                    <strong>
+                        <Link
+                            v-if="can('account.profile.view')"
+                            :href="editProfile()"
+                            class="hover:underline focus-visible:underline"
+                            >{{ user.name }}</Link
+                        >
+                        <template v-else>{{ user.name }}</template>
+                    </strong>
+                    <small>{{ flow.roles[user.role_key] }}</small>
                 </div>
-                <Link :href="logout()" as="button" class="flow-button"
+                <Link :href="b2bStaff ? b2bLogout() : logout()" as="button" class="flow-button"
                     >Sign out</Link
                 >
             </header>

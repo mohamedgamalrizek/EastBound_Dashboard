@@ -115,6 +115,14 @@ it('blocks role delegation and account assignment above the acting administrator
     $this->post(route('users.store'), [
         'name' => 'Another administrator', 'email' => 'another@example.test', 'password' => 'long-test-password', 'role' => 'gm',
     ])->assertForbidden();
+    $admin = User::factory()->create(['role' => 'gm']);
+    $this->patch(route('users.update', $admin), [
+        'role' => 'gm',
+        'active' => true,
+        'password' => 'new-test-password-123',
+        'password_confirmation' => 'new-test-password-123',
+    ])->assertForbidden();
+    expect($admin->fresh()->password)->toBe($admin->password);
     $gm = AccessRole::where('key', 'gm')->sole();
     $this->put(route('roles.update', $gm), [
         'name' => $gm->name, 'read_only' => false, 'version' => $gm->version, 'matrix_permissions' => [],

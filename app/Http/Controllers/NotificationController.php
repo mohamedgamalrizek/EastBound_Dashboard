@@ -15,8 +15,10 @@ class NotificationController extends Controller
 {
     public const CATEGORIES = ['leads', 'sales', 'finance', 'operations', 'b2b', 'access', 'system'];
 
-    public function index(): Response
+    public function index(Request $request): Response
     {
+        abort_if($request->user()->usesB2bStaffPortal(), 403);
+
         return Inertia::render('Notifications');
     }
 

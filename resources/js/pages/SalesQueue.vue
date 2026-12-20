@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
-import { show, update, proof, store } from '@/routes/trips';
+import { show, update, proof } from '@/routes/trips';
 import FlowStage from '@/components/FlowStage.vue';
 import FlowGuide from '@/components/FlowGuide.vue';
 type Payment = {
@@ -28,6 +28,7 @@ type Trip = {
     adults: number;
     children: number;
     stage: string;
+    all_paid: boolean;
     owner: { name: string; team: string } | null;
     price_cents: number;
     cost_cents?: number;
@@ -40,6 +41,7 @@ type Trip = {
     services: number;
     booked: number;
     payments: Payment[];
+    payment_revision?: string;
 };
 const props = defineProps<{
     view: string;
@@ -51,21 +53,6 @@ const props = defineProps<{
     reps: { id: number; name: string; team: string | null }[];
     recent: Trip[];
 }>();
-const manual = useForm({
-    name: '',
-    phone: '',
-    email: '',
-    country: '',
-    language: 'English',
-    source: 'Phone call',
-    interest: '',
-    destination: 'Egypt',
-    adults: 2,
-    children: 0,
-    arrival: '',
-    departure: '',
-    website: 'Manual',
-});
 const page = usePage();
 const can = (p: string) =>
     (page.props.flow as { permissions: string[] }).permissions.includes(p);
@@ -82,22 +69,22 @@ const titles: Record<string, string> = {
 const descriptions: Record<string, string> = {
     assign: "Every new lead from the websites lands here first. Pick the sales owner — the team that matches the website language is marked ★. As soon as you assign, the lead appears in that rep's My Tasks and bell, and their response timer starts.",
     customers:
-        'A lead becomes a Customer automatically the moment Accounting confirms the first payment — the same moment its Sales Order is created.',
+        'Customers appear here after Accounting closes their trip.',
     approvals:
         'When Sales submits a trip program, it appears here for the Sales Manager. Open it to approve or request changes.',
-    orders: 'A Sales Order is created automatically when Accounting confirms the down payment.',
+    orders: 'Sales Orders stay here after the trip is closed.',
     confirmed:
-        'When the trip dates are over, every customer payment is confirmed and every vendor is paid, Accounting closes the file. It leaves Sales Orders and is archived here with all its details.',
+        'Closed trips appear here with their quotation, bookings, and payments.',
     payments:
         'Sales reps upload the transfer proof; you confirm it here. Confirming the down payment creates the Sales Order and sends the file to Reservation.',
 };
 const empty: Record<string, string> = {
     assign: 'All leads are assigned. ✓',
     customers: 'No customers yet.',
-    quotations: 'No open quotations.',
+    quotations: 'No quotations yet.',
     approvals: 'No quotations waiting for approval.',
     orders: 'No sales orders yet.',
-    reservations: 'Nothing to book.',
+    reservations: 'No reservations yet.',
     confirmed: 'No confirmed trips yet.',
     payments: 'No customer payments yet.',
 };
@@ -124,7 +111,7 @@ const date = (s: string | null) =>
               year: 'numeric',
           })
         : '—';
-const action = useForm({ action: '', owner_id: 0, payment: 0 });
+const action = useForm({ action: '', owner_id: 0, payment: 0, payment_revision: '' });
 function assign(t: Trip, event: Event) {
     const id = Number((event.target as HTMLSelectElement).value);
     if (!id) return;
@@ -133,19 +120,34 @@ function assign(t: Trip, event: Event) {
     action.post(update.url(t.id), { preserveScroll: true });
 }
 function pay(t: Trip, index: number, kind: string) {
+    if (t.stage === 'completed' || action.processing) return;
     action.action = kind;
     action.payment = index;
+    action.payment_revision = t.payment_revision ?? '';
     action.post(update.url(t.id), { preserveScroll: true });
 }
+const paymentPriority: Record<string, number> = {
+    uploaded: 0,
+    due: 1,
+    confirmed: 2,
+};
 const paymentRows = computed(() =>
     props.trips.data
         .flatMap((t) => t.payments.map((p, index) => ({ t, p, index })))
-        .sort(
-            (a, b) =>
-                Number(b.p.status === 'uploaded') -
-                    Number(a.p.status === 'uploaded') ||
-                a.p.due.localeCompare(b.p.due),
-        ),
+        .sort((a, b) => {
+            const priority =
+                (paymentPriority[a.p.status] ?? 1) -
+                (paymentPriority[b.p.status] ?? 1);
+            if (priority) return priority;
+
+            if (a.p.status === 'confirmed' && b.p.status === 'confirmed') {
+                return (b.p.confirmed_at ?? b.p.due ?? '').localeCompare(
+                    a.p.confirmed_at ?? a.p.due ?? '',
+                );
+            }
+
+            return (a.p.due ?? '').localeCompare(b.p.due ?? '');
+        }),
 );
 const columns = computed(() =>
     props.view === 'quotations'
@@ -159,7 +161,8 @@ const columns = computed(() =>
                   'Arrival',
                   'Booked',
                   'Trip price',
-                  'Net cost',
+                  ...(can('seeCost') ? ['Net cost'] : []),
+                  'Stage',
               ]
             : props.view === 'confirmed'
               ? [
@@ -195,91 +198,9 @@ const today = new Date().toISOString().slice(0, 10);
         <div v-if="descriptions[view]" class="flow-info">
             {{ descriptions[view] }}
         </div>
-        <section
-            v-if="view === 'assign' && can('trips.leads.create')"
-            class="flow-card"
-        >
-            <h2>
-                Add a lead manually<span class="hint"
-                    >phone calls, WhatsApp, referrals… — it is counted as
-                    “Manual” in the analytics</span
-                >
-            </h2>
-            <form
-                class="flow-body flow-form"
-                @submit.prevent="manual.post(store.url())"
-            >
-                <label>Full name<input v-model="manual.name" required /></label
-                ><label>Phone<input v-model="manual.phone" required /></label
-                ><label
-                    >Email<input
-                        v-model="manual.email"
-                        type="email"
-                        required /></label
-                ><label>Country<input v-model="manual.country" /></label
-                ><label
-                    >Language<select v-model="manual.language">
-                        <option
-                            v-for="l in [
-                                'English',
-                                'Spanish',
-                                'Italian',
-                                'French',
-                            ]"
-                            :key="l"
-                        >
-                            {{ l }}
-                        </option>
-                    </select></label
-                ><label
-                    >How did the lead come?<select v-model="manual.source">
-                        <option
-                            v-for="s in [
-                                'Phone call',
-                                'WhatsApp',
-                                'Referral',
-                                'Walk-in',
-                                'Email',
-                                'Trade fair',
-                                'Other',
-                            ]"
-                            :key="s"
-                        >
-                            {{ s }}
-                        </option>
-                    </select></label
-                ><label
-                    >Trip interest<input
-                        v-model="manual.interest"
-                        placeholder="e.g. Cairo & Nile cruise" /></label
-                ><label
-                    >Adults<input
-                        v-model.number="manual.adults"
-                        type="number"
-                        min="1"
-                        required /></label
-                ><label
-                    >Arrival<input
-                        v-model="manual.arrival"
-                        type="date"
-                        required /></label
-                ><label
-                    >Departure<input
-                        v-model="manual.departure"
-                        type="date"
-                        :min="manual.arrival"
-                        required /></label
-                ><button
-                    class="flow-button primary"
-                    :disabled="manual.processing"
-                >
-                    Add lead
-                </button>
-                <p v-for="(e, k) in manual.errors" :key="k" class="flow-error">
-                    {{ e }}
-                </p>
-            </form>
-        </section>
+        <p v-if="action.errors.payment" class="flow-error" role="alert">
+            {{ action.errors.payment }}
+        </p>
         <section class="flow-card">
             <h2 v-if="view === 'assign'">
                 Waiting for assignment<span class="hint"
@@ -370,7 +291,7 @@ const today = new Date().toISOString().slice(0, 10);
                                 <th>Contact</th>
                                 <th>Country / Lang</th>
                                 <th>Owner</th>
-                                <th>Customer since</th>
+                                <th>First payment</th>
                                 <th>Sales order</th>
                                 <th class="n">Trip value</th>
                                 <th class="n">Paid</th>
@@ -456,7 +377,10 @@ const today = new Date().toISOString().slice(0, 10);
                                 </td>
                                 <td>
                                     <a
-                                        v-if="p.has_proof"
+                                        v-if="
+                                            p.has_proof &&
+                                            can('trips.payments.download_proof')
+                                        "
                                         :href="
                                             proof.url({
                                                 trip: t.id,
@@ -491,17 +415,21 @@ const today = new Date().toISOString().slice(0, 10);
                                 <td>
                                     <template
                                         v-if="
-                                            can('trips.payments.confirm') &&
+                                            t.stage !== 'completed' &&
                                             p.status !== 'confirmed'
                                         "
                                         ><button
+                                            v-if="can('trips.payments.confirm')"
                                             class="flow-button"
                                             :disabled="action.processing"
                                             @click="pay(t, index, 'confirm')"
                                         >
                                             ✓ Done
                                         </button> <button
-                                            v-if="p.status === 'uploaded'"
+                                            v-if="
+                                                p.status === 'uploaded' &&
+                                                can('trips.payments.reject')
+                                            "
                                             class="flow-button"
                                             :disabled="action.processing"
                                             @click="pay(t, index, 'reject')"
@@ -578,6 +506,7 @@ const today = new Date().toISOString().slice(0, 10);
                                     ><FlowStage
                                         v-else-if="c === 'Stage'"
                                         :stage="t.stage"
+                                        :all-paid="t.all_paid"
                                     /><template v-else-if="c === 'Arrival'">{{
                                         date(t.arrival)
                                     }}</template
