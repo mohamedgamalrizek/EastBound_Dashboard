@@ -124,7 +124,7 @@ const filter = (key: string) => {
             previous step hands the file to you.
         </div>
         <section v-if="help" class="flow-card">
-            <h2><FlowIcon name="share" /> Flow &amp; Access Map</h2>
+            <h2><FlowIcon name="share" /> How trips move through the system</h2>
             <div class="flow-body">
                 <p>Sales → Manager → Accounting → Reservation → Accounting</p>
                 <p class="flow-muted">
@@ -246,7 +246,7 @@ const filter = (key: string) => {
         </div>
         <section v-if="gm" class="flow-card">
             <h2>
-                <FlowIcon name="share" /> Flow &amp; Access Map
+                <FlowIcon name="share" /> Trip workflow
                 <span class="hint">Live files by workflow step</span>
             </h2>
             <div class="dash-flow">

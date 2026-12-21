@@ -90,7 +90,7 @@ class AccessMatrix
 
             return $profile === 'b2bmanager'
                 ? Str::startsWith($permission, 'b2b.overview.')
-                : in_array($permission, ['dashboard.view', 'insights.profile.view', 'flow.view'], true);
+                : in_array($permission, ['dashboard.view', 'insights.profile.view'], true);
         }
 
         if ($profile !== 'b2b') {
@@ -115,7 +115,7 @@ class AccessMatrix
         $direct = [
             'trips.trash' => 'trips.trash.index', 'roles' => 'roles.index', 'users' => 'users.index', 'hotels' => 'hotels.index',
             'website' => 'website-studio.index', 'system' => 'system-settings.index', 'notifications' => 'notifications.index',
-            'flow' => 'flow', 'account.profile' => 'profile.edit', 'account.appearance' => 'appearance.edit', 'account.security' => 'security.edit',
+            'account.profile' => 'profile.edit', 'account.appearance' => 'appearance.edit', 'account.security' => 'security.edit',
         ];
         $grants = $user->accessPermissions();
         foreach (self::rows() as $rows) {

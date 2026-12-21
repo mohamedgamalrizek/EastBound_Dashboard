@@ -8,7 +8,6 @@ return [
         'insights.requests' => ['All Requests', ['view' => ['gm', 'ceo']]],
         'insights.company' => ['Company Analytics', ['view' => ['gm', 'ceo'], 'create_source' => 'editSources']],
         'insights.sales' => ['Sales Team Analytics', ['view' => ['manager', 'gm', 'ceo']]],
-        'flow' => ['Flow & Access Map', ['view' => ['rep', 'manager', 'accounting', 'reservation', 'gm', 'ceo', 'b2bmanager', 'b2bsales']]],
     ],
     'CRM & sales' => [
         'trips.leads' => ['Leads', ['view' => ['rep', 'manager', 'gm', 'ceo'], 'create' => ['rep', 'manager', 'gm'], 'delete' => ['manager', 'gm']]],

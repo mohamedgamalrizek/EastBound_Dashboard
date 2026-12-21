@@ -158,17 +158,15 @@ test('each B2B staff role can open only its assigned workspace pages', function 
 
     $overview = $this->get(route('b2b.index', ['view' => 'overview']));
     $profile = $this->get(route('insights.index', ['view' => 'profile']));
-    $flow = $this->get(route('flow'));
+    $this->get('/flow')->assertNotFound();
 
     if ($role === 'b2bmanager') {
         $overview->assertOk();
         $profile->assertForbidden();
-        $flow->assertForbidden();
     } else {
         $overview->assertForbidden();
         $profile->assertOk()->assertInertia(fn (Assert $page) => $page->component('Insights')
             ->where('view', 'profile')->has('trips', 0)->has('websites', 0));
-        $flow->assertOk();
     }
 
     foreach (['trips.index', 'hotels.index', 'accounting.index', 'users.index', 'notifications.index'] as $page) {

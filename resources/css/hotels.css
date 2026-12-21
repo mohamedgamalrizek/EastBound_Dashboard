@@ -1,5 +1,5 @@
 .hotel-catalog {
-    max-width: 1424px;
+    max-width: var(--flow-content-max-width, 1424px);
 }
 .hotel-catalog .crumbs {
     font-size: 12.5px;

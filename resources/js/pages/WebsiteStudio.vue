@@ -1248,7 +1248,7 @@ function moveRow(rowIndex: number, offset: number) {
     --studio-ink: #19243a;
     --studio-brand: #9f1820;
     color: var(--studio-ink);
-    max-width: 1480px;
+    max-width: var(--flow-content-max-width, 1480px);
     margin-inline: auto;
 }
 .studio-header {

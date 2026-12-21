@@ -16,8 +16,6 @@ use App\Http\Controllers\WebsiteStudioController;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
-use Inertia\Inertia;
-use Inertia\Response;
 use Laravel\Fortify\Http\Controllers\AuthenticatedSessionController;
 
 Route::get('/', function (): RedirectResponse {
@@ -50,11 +48,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('notifications/{notification}/open', [NotificationController::class, 'open'])->whereUuid('notification')->middleware('can:notifications.view')->name('notifications.open');
     Route::post('insights/websites', [InsightsController::class, 'website'])->name('insights.website');
     Route::get('insights', [InsightsController::class, 'index'])->name('insights.index');
-    Route::get('flow', function (Request $request): Response {
-        abort_unless($request->user()->can('flow.view'), 403);
-
-        return Inertia::render('FlowMap');
-    })->name('flow');
     Route::get('hotels', [HotelController::class, 'index'])->name('hotels.index');
     Route::delete('hotels/{hotel}', [HotelController::class, 'destroy'])->name('hotels.destroy');
     Route::post('hotels', [HotelController::class, 'store'])->name('hotels.store');

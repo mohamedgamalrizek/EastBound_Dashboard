@@ -598,7 +598,7 @@ function removeRole() {
     --ink: #19243a;
     --muted: #637189;
     --accent: #9f1820;
-    max-width: 1560px;
+    max-width: var(--flow-content-max-width, 1560px);
     margin-inline: auto;
     color: var(--ink);
 }

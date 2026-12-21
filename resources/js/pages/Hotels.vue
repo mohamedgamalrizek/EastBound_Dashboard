@@ -11,7 +11,6 @@ import {
 } from '@/lib/hotelCatalog';
 import { activity, index, show, store } from '@/routes/hotels';
 import { index as accounting } from '@/routes/accounting';
-import { flow } from '@/routes';
 import '../../css/hotels.css';
 
 const props = withDefaults(
@@ -109,9 +108,6 @@ function updateActivity(row: ActivityRate, event: Event) {
                         sees their prices in the quotation.
                     </div>
                 </div>
-                <Link v-if="can('flow.view')" :href="flow()" class="flow-button"
-                    >How it works</Link
-                >
             </div>
             <div class="catalog-actions" style="margin-bottom: 14px">
                 <Link
