@@ -8,8 +8,16 @@ import { store } from '@/routes/b2b/login';
         <Head title="FLOW Partner Portal" />
         <section class="partner-card" aria-labelledby="partner-title">
             <header class="partner-heading">
-                <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true">
-                    <path fill="#a3161e" d="M5 21V5c0-1.7 1.3-3 3-3h11v3.5H9v4.5h8v3.5H9V21z" />
+                <svg
+                    width="30"
+                    height="30"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                >
+                    <path
+                        fill="#a3161e"
+                        d="M5 21V5c0-1.7 1.3-3 3-3h11v3.5H9v4.5h8v3.5H9V21z"
+                    />
                 </svg>
                 <div>
                     <h1 id="partner-title">FLOW Partner Portal</h1>
@@ -33,7 +41,9 @@ import { store } from '@/routes/b2b/login';
                         required
                         autofocus
                         :aria-invalid="!!errors.email"
-                        :aria-describedby="errors.email ? 'partner-login-error' : undefined"
+                        :aria-describedby="
+                            errors.email ? 'partner-login-error' : undefined
+                        "
                     />
                 </div>
                 <div>
@@ -45,10 +55,17 @@ import { store } from '@/routes/b2b/login';
                         autocomplete="current-password"
                         required
                         :aria-invalid="!!errors.password"
-                        :aria-describedby="errors.password ? 'partner-login-error' : undefined"
+                        :aria-describedby="
+                            errors.password ? 'partner-login-error' : undefined
+                        "
                     />
                 </div>
-                <p v-if="errors.email || errors.password" id="partner-login-error" class="partner-error" role="alert">
+                <p
+                    v-if="errors.email || errors.password"
+                    id="partner-login-error"
+                    class="partner-error"
+                    role="alert"
+                >
                     {{ errors.email || errors.password }}
                 </p>
                 <button type="submit" :disabled="processing">
@@ -66,7 +83,12 @@ import { store } from '@/routes/b2b/login';
     color-scheme: light;
     background: #f4f5f8;
     color: #1f2433;
-    font: 14px/1.5 Poppins, 'Segoe UI', Roboto, Arial, sans-serif;
+    font:
+        14px/1.5 Poppins,
+        'Segoe UI',
+        Roboto,
+        Arial,
+        sans-serif;
 }
 .partner-card {
     max-width: 420px;
