@@ -1,0 +1,170 @@
+.hotel-catalog {
+    max-width: 1424px;
+}
+.hotel-catalog .crumbs {
+    font-size: 12.5px;
+    margin-bottom: 6px;
+    color: #6b7280;
+}
+.hotel-catalog .catalog-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+}
+.hotel-catalog .catalog-heading h1 {
+    font-size: 22px;
+    line-height: 1.2;
+    font-weight: 700;
+    margin: 0;
+}
+.hotel-catalog .flow-card {
+    margin-bottom: 18px;
+}
+.hotel-catalog .catalog-section {
+    padding: 15px 20px;
+    border-bottom: 1px solid #eef0f3;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.hotel-catalog .catalog-section h3 {
+    font-size: 15px;
+    font-weight: 700;
+    margin: 0;
+}
+.hotel-catalog .catalog-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.hotel-catalog .catalog-small,
+.hotel-catalog .catalog-hint {
+    font-size: 12px;
+}
+.hotel-catalog .catalog-hint {
+    color: #6b7280;
+}
+.hotel-catalog .catalog-warning {
+    color: #991b1b;
+    font-weight: 600;
+}
+.flow-shell .hotel-catalog .catalog-compact {
+    padding: 5px 11px;
+    font-size: 12px;
+    min-height: 30px;
+}
+.flow-shell .hotel-catalog .catalog-neutral {
+    border-color: #d1d5db;
+    color: #374151;
+}
+.hotel-catalog .catalog-link {
+    color: #9f1820;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+}
+.hotel-catalog .catalog-grid {
+    display: grid;
+    gap: 14px;
+}
+.hotel-catalog .catalog-grid-four {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.hotel-catalog .catalog-grid-two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.hotel-catalog label {
+    display: block;
+    color: #6b7280;
+    font-size: 11px;
+    font-weight: 600;
+    margin-bottom: 2px;
+}
+.hotel-catalog .catalog-chip {
+    display: inline-block;
+    border-radius: 999px;
+    padding: 2px 10px;
+    margin: 2px 4px 2px 0;
+    background: #f1f5f9;
+    font-size: 12px;
+}
+.hotel-catalog .catalog-add {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin-top: 8px;
+}
+.hotel-catalog .catalog-add .flow-button {
+    white-space: nowrap;
+}
+.hotel-catalog .catalog-dates {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    margin-bottom: 3px;
+}
+.flow-shell .hotel-catalog input[type='number'] {
+    text-align: right;
+}
+.flow-shell .hotel-catalog .catalog-cost {
+    background: #fff7ed;
+}
+.hotel-catalog .catalog-number {
+    text-align: right;
+}
+.hotel-catalog .catalog-delete {
+    border: 0;
+    background: none;
+    color: #9ca3af;
+    cursor: pointer;
+    font-size: 18px;
+    line-height: 1;
+    padding: 4px 8px;
+}
+.hotel-catalog .catalog-empty {
+    text-align: center;
+    color: #6b7280;
+    padding: 34px 20px;
+}
+.hotel-catalog .catalog-badge {
+    border-radius: 999px;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.hotel-catalog .catalog-stars {
+    background: #f1f5f9;
+    color: #475569;
+}
+.hotel-catalog .catalog-period-start {
+    border-top: 2px solid #e5e7eb;
+}
+.hotel-catalog .catalog-search {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.hotel-catalog .catalog-search-count {
+    flex: 1;
+}
+.hotel-catalog .catalog-rate-pax {
+    font-weight: 400;
+    text-transform: none;
+}
+@media (max-width: 1050px) {
+    .hotel-catalog .catalog-grid-four {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 620px) {
+    .hotel-catalog .catalog-grid-four,
+    .hotel-catalog .catalog-grid-two {
+        grid-template-columns: 1fr;
+    }
+}

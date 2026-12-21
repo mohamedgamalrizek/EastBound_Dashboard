@@ -3,6 +3,7 @@ import CompanyDocumentHeader from '@/components/CompanyDocumentHeader.vue';
 import CompanyDocumentFooter from '@/components/CompanyDocumentFooter.vue';
 import QuotationDocument from '@/components/QuotationDocument.vue';
 import { copyTripProgram, dateAfter, nightsBetween } from '@/lib/tripProgram';
+import { dollars, inputCents, type Hotel, type RoomType } from '@/lib/hotelCatalog';
 import '../../css/quotation.css';
 import quotationCss from '../../css/quotation.css?raw';
 import TripAccounting, { type TripExpense } from '@/components/TripAccounting.vue';
@@ -12,7 +13,7 @@ import TripTravelers from '@/components/TripTravelers.vue';
 import FlowIcon from '@/components/FlowIcon.vue';
 import FlowStage from '@/components/FlowStage.vue';
 import { Head, useForm, usePage } from '@inertiajs/vue3';
-import { computed, watch, reactive, ref, onMounted, onUnmounted } from 'vue';
+import { computed, watch, ref, onMounted, onUnmounted } from 'vue';
 import { update } from '@/routes/trips';
 type Line = {
     status?: string;
@@ -33,7 +34,10 @@ type Line = {
     date: string;
     end: string;
     rooms: string;
-    room_list?: { category: string; type: keyof typeof roomCapacity }[];
+    room_list?: { category: string; type: string }[];
+    hotel_supplements?: string[];
+    manual_estimate_cents?: number | null;
+    custom_catalog?: boolean;
     pax: number;
     note: string;
 };
@@ -118,8 +122,8 @@ type Trip = {
 };
 const props = defineProps<{
     trip: Trip;
-    hotels: { name: string; city: string; room_categories: string[] }[];
-    activities: { name: string; country: string | null }[];
+    hotels: (Pick<Hotel, 'name' | 'city' | 'room_categories'> & Partial<Pick<Hotel, 'room_types' | 'rate_periods' | 'supplements'>>)[];
+    activities: { name: string; city?: string; country?: string | null; cost_cents?: number }[];
     templates: { id: number; name: string; program: Line[] }[];
     reps: { id: number; name: string; team: string | null }[];
     reservationVendors: string[];
@@ -141,18 +145,37 @@ const bookedCostsCents = computed(() =>
         0,
     ),
 );
-function selectCatalogItem(line: Line, kind: string) {
-    if (kind === 'hotel') {
-        line.city = hotelsCity(line.name) || line.city;
-    }
+const legacyRoomTypes = [
+    { name: 'SGL', capacity: 1 }, { name: 'DBL', capacity: 2 },
+    { name: 'TWN', capacity: 2 }, { name: 'TRP', capacity: 3 },
+];
+const defaultRoomTypes = [
+    { name: 'Single', capacity: 1 }, { name: 'Double', capacity: 2 }, { name: 'Triple', capacity: 3 },
+];
+const roomAliases = new Map([['SGL', 'Single'], ['DBL', 'Double'], ['TRP', 'Triple']]);
+function catalogHotel(line: Line) {
+    return line.custom_catalog ? undefined : props.hotels.find((hotel) => hotel.name === line.name && hotel.city === line.city);
 }
-const roomCapacity = { SGL: 1, DBL: 2, TWN: 2, TRP: 3 } as const;
+function catalogActivity(line: Line) {
+    if (line.custom_catalog) return;
+    return props.activities.find((item) => item.name === line.name && (item.city ?? line.city) === line.city);
+}
+function roomTypes(line: Line): RoomType[] {
+    const hotel = catalogHotel(line);
+    return hotel ? hotel.room_types ?? defaultRoomTypes : legacyRoomTypes;
+}
+function roomType(line: Line, name: string): RoomType | undefined {
+    const types = roomTypes(line);
+    return types.find((type) => type.name === name) ??
+        types.find((type) => type.name === roomAliases.get(name)) ??
+        legacyRoomTypes.find((type) => type.name === name);
+}
 function addRoom(line: Line) {
-    const category =
-        props.hotels.find((hotel) => hotel.name === line.name)
-            ?.room_categories?.[0] || 'Standard';
+    const category = catalogHotel(line)?.room_categories[0] ?? 'Standard';
+    const types = roomTypes(line);
+    const type = types.find((room) => room.capacity === 2)?.name ?? types[0]?.name ?? 'DBL';
     line.room_list ??= [];
-    line.room_list.push({ category, type: 'DBL' });
+    line.room_list.push({ category, type });
     syncRoomSummary(line);
 }
 function removeRoom(line: Line, index: number) {
@@ -166,35 +189,98 @@ function syncRoomSummary(line: Line) {
 }
 function totalRoomCapacity(line: Line): number {
     return (line.room_list || []).reduce(
-        (total, room) => total + roomCapacity[room.type],
+        (total, room) => total + (roomType(line, room.type)?.capacity ?? 0),
         0,
     );
 }
-const customProgramLines = reactive(new WeakSet<Line>());
+function catalogChoices(kind: string) {
+    return (kind === 'hotel' ? props.hotels : props.activities).map((item) => ({
+        name: item.name,
+        city: item.city,
+        key: JSON.stringify([item.name, item.city ?? '']),
+    }));
+}
+function selectedCatalogKey(line: Line): string {
+    const stored = line.kind === 'hotel' ? catalogHotel(line) : catalogActivity(line);
+    return stored ? JSON.stringify([stored.name, stored.city ?? '']) : line.name;
+}
 function chooseProgramItem(line: Line, kind: string, value: string) {
+    line.hotel_supplements = [];
     if (value === '__custom__') {
-        customProgramLines.add(line);
+        line.custom_catalog = true;
         line.name = '';
         return;
     }
-    line.name = value;
-    selectCatalogItem(line, kind);
-    const categories = props.hotels.find(
-        (hotel) => hotel.name === line.name,
-    )?.room_categories;
-    if (kind === 'hotel' && line.room_list?.length && categories?.length) {
-        for (const room of line.room_list) {
-            if (!categories.includes(room.category))
-                room.category = categories[0];
+    const item = catalogChoices(kind).find((choice) => choice.key === value);
+    if (!item) return;
+    line.custom_catalog = false;
+    line.name = item.name;
+    line.city = item.city ?? line.city;
+    const categories = catalogHotel(line)?.room_categories;
+    if (kind === 'hotel' && categories?.length) {
+        const types = roomTypes(line);
+        for (const room of line.room_list ?? []) {
+            if (!categories.includes(room.category)) room.category = categories[0];
+            if (!types.some(({ name }) => name === room.type)) {
+                room.type = types.find(({ name }) => name === roomAliases.get(room.type))?.name ??
+                    types.find(({ capacity }) => capacity === 2)?.name ?? types[0]?.name ?? room.type;
+            }
         }
         syncRoomSummary(line);
     }
 }
-function hotelsCity(name: string): string | undefined {
-    return props.hotels.find((hotel) => hotel.name === name)?.city;
+function toggleSupplement(line: Line, name: string, event: Event) {
+    line.hotel_supplements ??= [];
+    if ((event.target as HTMLInputElement).checked) {
+        line.hotel_supplements.push(name);
+    } else {
+        line.hotel_supplements = line.hotel_supplements.filter((applied) => applied !== name);
+    }
 }
-function catalogLabel(name: string, kind: string): string {
-    return kind === 'hotel' ? `${name} · ${hotelsCity(name) || ''}` : name;
+function quoteCatalogCost(line: Line) {
+    const hotel = catalogHotel(line);
+    const activity = line.kind === 'activity' ? catalogActivity(line) : undefined;
+    if (line.kind === 'activity') {
+        if (activity?.city) return { total: (activity.cost_cents ?? 0) * line.pax, missing: !activity.cost_cents, manual: false, supplements: [] };
+        return { total: line.manual_estimate_cents ?? 0, missing: false, manual: true, supplements: [] };
+    }
+    if (!hotel) return { total: line.manual_estimate_cents ?? 0, missing: false, manual: true, supplements: [] };
+
+    const nights = nightsBetween(line.date, line.end);
+    const rooms = line.room_list ?? [];
+    const supplements = hotel.supplements ?? [];
+    if (!Number.isInteger(nights) || nights < 1 || nights > 3660) {
+        return { total: 0, missing: true, manual: false, supplements: [] };
+    }
+    let total = 0;
+    let missing = !rooms.length;
+    for (const room of rooms) {
+        const type = roomType(line, room.type);
+        const periods = hotel.rate_periods?.filter((period) => period.room === room.category) ?? [];
+        for (let night = 0; night < nights; night++) {
+            const day = dateAfter(line.date, night);
+            const rate = type && periods.find((period) =>
+                period.ranges.some(({ from, to }) => from && to && from <= day && day <= to),
+            )?.rates[type.name];
+            if (!rate || !type) missing = true;
+            else total += rate * type.capacity;
+        }
+    }
+    const applied = supplements.filter((supplement) => supplement.date
+        ? line.date <= supplement.date && supplement.date < line.end
+        : line.hotel_supplements?.includes(supplement.name));
+    const pax = props.trip.adults + props.trip.children;
+    const priced = applied.map((supplement) => {
+        const length = supplement.date ? 1 : nights;
+        const quantity = {
+            pp: pax,
+            pp_night: pax * length,
+            room_night: rooms.length * length,
+            night: length,
+        }[supplement.basis ?? 'pp'];
+        return { name: supplement.name, cost: quantity * (supplement.cost_cents ?? 0) };
+    });
+    return { total: total + priced.reduce((sum, item) => sum + item.cost, 0), missing, manual: false, supplements: priced };
 }
 const editable = computed(
     () =>
@@ -211,6 +297,7 @@ const program = useForm({
     price_cents: props.trip.price_cents,
     program: copyTripProgram(props.trip.program),
 });
+const catalogCosts = computed(() => editable.value ? program.program.map(quoteCatalogCost) : []);
 const templateForm = useForm({
     action: 'save_template',
     template_name: '',
@@ -286,10 +373,8 @@ function add(kind: string, custom = false) {
             : {}),
         pax: props.trip.adults + props.trip.children,
         note: '',
+        ...(custom ? { custom_catalog: true } : {}),
     });
-    if (custom) {
-        customProgramLines.add(program.program[program.program.length - 1]);
-    }
 }
 function useTemplate(template: (typeof props.templates)[number]) {
     const arrival = props.trip.arrival;
@@ -1025,6 +1110,7 @@ const printDocument = () => window.print();
                                         </th></template
                                     >
                                     <th v-else>Pax</th>
+                                    <th>Cost from price list</th>
                                     <th>Note</th>
                                     <th></th>
                                 </tr>
@@ -1043,7 +1129,7 @@ const printDocument = () => window.print();
                                         <td>
                                             <template
                                                 v-if="
-                                                    customProgramLines.has(line)
+                                                    line.custom_catalog
                                                 "
                                             >
                                                 <input
@@ -1060,9 +1146,7 @@ const printDocument = () => window.print();
                                                     class="flow-button"
                                                     style="margin-top: 4px"
                                                     @click="
-                                                        customProgramLines.delete(
-                                                            line,
-                                                        );
+                                                        line.custom_catalog = false;
                                                         line.name = '';
                                                     "
                                                 >
@@ -1071,7 +1155,7 @@ const printDocument = () => window.print();
                                             </template>
                                             <select
                                                 v-else
-                                                :value="line.name"
+                                                :value="selectedCatalogKey(line)"
                                                 style="min-width: 210px"
                                                 @change="
                                                     chooseProgramItem(
@@ -1090,38 +1174,11 @@ const printDocument = () => window.print();
                                                             : 'Select an activity'
                                                     }}
                                                 </option>
-                                                <option
-                                                    v-if="
-                                                        line.name &&
-                                                        !(
-                                                            kind === 'hotel'
-                                                                ? hotels
-                                                                : activities
-                                                        ).some(
-                                                            (item) =>
-                                                                item.name ===
-                                                                line.name,
-                                                        )
-                                                    "
-                                                    :value="line.name"
-                                                >
-                                                    {{ line.name }} (existing
-                                                    custom service)
+                                                <option v-if="line.name && selectedCatalogKey(line) === line.name" :value="line.name">
+                                                    {{ line.name }} (existing custom service)
                                                 </option>
-                                                <option
-                                                    v-for="item in kind ===
-                                                    'hotel'
-                                                        ? hotels
-                                                        : activities"
-                                                    :key="item.name"
-                                                    :value="item.name"
-                                                >
-                                                    {{
-                                                        catalogLabel(
-                                                            item.name,
-                                                            kind,
-                                                        )
-                                                    }}
+                                                <option v-for="item in catalogChoices(kind)" :key="item.key" :value="item.key">
+                                                    {{ item.name }}{{ item.city ? ' · ' + item.city : '' }}
                                                 </option>
                                                 <option value="__custom__">
                                                     + Enter manually
@@ -1196,16 +1253,11 @@ const printDocument = () => window.print();
                                                                 )
                                                             "
                                                         >
-                                                            <option
-                                                                v-for="(
-                                                                    capacity,
-                                                                    type
-                                                                ) in roomCapacity"
-                                                                :key="type"
-                                                                :value="type"
-                                                            >
-                                                                {{ type }} ·
-                                                                {{ capacity }}
+                                                            <option v-if="!roomTypes(line).some(({ name }) => name === room.type)" :value="room.type">
+                                                                {{ room.type }} · {{ roomType(line, room.type)?.capacity ?? '—' }}
+                                                            </option>
+                                                            <option v-for="type in roomTypes(line)" :key="type.name" :value="type.name">
+                                                                {{ type.name }} · {{ type.capacity }}
                                                             </option>
                                                         </select>
                                                         <button
@@ -1295,6 +1347,21 @@ const printDocument = () => window.print();
                                                 style="width: 70px"
                                             />
                                         </td>
+                                        <td style="min-width:165px">
+                                            <template v-if="catalogCosts[i].manual">
+                                                <span class="sales-badge stage-purple">Manual cost</span>
+                                                <input :value="line.manual_estimate_cents ? line.manual_estimate_cents / 100 : ''" type="number" min="0" step="0.01" aria-label="Manual service cost" placeholder="Cost $" @input="line.manual_estimate_cents = inputCents($event)" />
+                                            </template>
+                                            <template v-else>
+                                                <label v-for="supplement in (catalogHotel(line)?.supplements ?? []).filter(({ date }) => !date)" :key="supplement.name" style="display:block;font-size:12px">
+                                                    <input :checked="line.hotel_supplements?.includes(supplement.name)" type="checkbox" style="width:auto" @change="toggleSupplement(line, supplement.name, $event)" />
+                                                    {{ supplement.name }}
+                                                </label>
+                                                <div v-for="supplement in catalogCosts[i].supplements" :key="supplement.name" class="flow-muted">{{ supplement.name }} · {{ dollars(supplement.cost) }}</div>
+                                                <b v-if="catalogCosts[i].missing" class="flow-error">{{ line.kind === 'hotel' ? 'Ask Reservation to add the missing rate' : 'No cost — ask Reservation' }}</b>
+                                                <b v-else>{{ dollars(catalogCosts[i].total) }}</b>
+                                            </template>
+                                        </td>
                                         <td>
                                             <input
                                                 v-model="line.note"
@@ -1323,7 +1390,7 @@ const printDocument = () => window.print();
                                     "
                                 >
                                     <td
-                                        :colspan="kind === 'hotel' ? 8 : 6"
+                                        :colspan="kind === 'hotel' ? 9 : 7"
                                         class="flow-empty"
                                     >
                                         {{

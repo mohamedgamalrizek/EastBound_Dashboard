@@ -57,6 +57,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('hotels', [HotelController::class, 'index'])->name('hotels.index');
     Route::delete('hotels/{hotel}', [HotelController::class, 'destroy'])->name('hotels.destroy');
     Route::post('hotels', [HotelController::class, 'store'])->name('hotels.store');
+    Route::post('hotels/activities', [HotelController::class, 'activity'])->name('hotels.activity');
+    Route::get('hotels/{hotel}', [HotelController::class, 'show'])->name('hotels.show');
     Route::post('hotels/{hotel}/categories', [HotelController::class, 'category'])->name('hotels.category');
     Route::get('accounting', [AccountingController::class, 'index'])->name('accounting.index');
     Route::post('accounting/vendors', [AccountingController::class, 'vendor'])->name('accounting.vendor');

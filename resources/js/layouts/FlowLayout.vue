@@ -45,7 +45,7 @@ const icons: Record<string, string> = {
     'Sales Orders': 'clip',
     'Reservations Queue': 'brief',
     'Confirmed Trips': 'map',
-    Hotels: 'hotel',
+    'Hotels & prices': 'hotel',
     'B2B Bookings': 'check',
     'B2B Overview': 'grid',
     'B2B Reservation check': 'check',
@@ -118,7 +118,7 @@ const groups = [
         items: [
             ['Reservations Queue', 'trips.reservations.view'],
             ['Confirmed Trips', 'trips.confirmed.view'],
-            ['Hotels', 'hotels.view'],
+            ['Hotels & prices', 'hotels.view'],
         ],
     },
     {
@@ -310,7 +310,7 @@ const menu = computed(() =>
                             >{{ flow.counts[item[0]] }}</span
                         ></Link
                     ><Link
-                        v-else-if="item[0] === 'Hotels'"
+                        v-else-if="item[0] === 'Hotels & prices'"
                         :href="hotelIndex()"
                         class="flow-nav"
                         :class="{ selected: page.component === 'Hotels' }"

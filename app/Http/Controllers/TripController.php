@@ -203,19 +203,27 @@ class TripController extends Controller
             $data['payments'] = [];
         }
 
+        $canPriceProgram = in_array($trip->stage, ['new', 'quotation', 'changes'], true) && $request->user()->can('trips.quotations.update');
         if (! $request->user()->can('seeCost')) {
-            $data['program'] = array_map(fn (array $line): array => Arr::except($line, ['cost_cents', 'installments', 'vendor', 'due', 'bill_code']), $data['program'] ?? []);
+            $data['program'] = array_map(fn (array $line): array => Arr::except($line, ['cost_cents', 'installments', 'vendor', 'due', 'bill_code', ...($canPriceProgram ? [] : ['manual_estimate_cents'])]), $data['program'] ?? []);
         }
 
         $canBook = $trip->stage === 'sales_order' && $request->user()->can('trips.reservations.book');
         $canSeeAccounting = $trip->order_code && $request->user()->can('seeAcc');
         $canAddTripExpense = $canSeeAccounting && $trip->stage !== 'completed' && $request->user()->can('accounting.expenses.create');
         $vendorNames = $canBook || $canAddTripExpense ? Vendor::orderBy('name')->pluck('name') : [];
+        $hotelFields = ['name', 'city', 'room_categories'];
+        $activities = Vendor::where('type', 'Activity')->orderBy('name')->get(['name', 'country']);
+        if ($canPriceProgram) {
+            $hotelFields = [...$hotelFields, 'room_types', 'rate_periods', 'supplements'];
+            $rates = DB::table('activity_rates')->orderBy('city')->orderBy('name')->get(['city', 'name', 'cost_cents']);
+            $activities = $rates->concat($activities->reject(fn (Vendor $vendor): bool => $rates->contains('name', $vendor->name)));
+        }
 
         return Inertia::render('Trip', [
             'trip' => $data,
-            'hotels' => Hotel::orderBy('name')->get(['name', 'city', 'room_categories']),
-            'activities' => Vendor::where('type', 'Activity')->orderBy('name')->get(['name', 'country']),
+            'hotels' => Hotel::orderBy('name')->get($hotelFields),
+            'activities' => $activities,
             'templates' => TripProgramTemplate::orderBy('name')->get(['id', 'name', 'program']),
             'reps' => $request->user()->canAny(['trips.assign.assign', 'trips.lost.reopen']) ? User::whereIn('role', AccessRole::keysFor('rep'))->where('active', true)->get(['id', 'name', 'team']) : [],
             'reservationVendors' => $canBook ? $vendorNames : [],
@@ -363,14 +371,18 @@ class TripController extends Controller
                 }
                 $data = $request->validate([
                     'price_cents' => 'required|integer|min:1|max:100000000000', 'notes' => 'nullable|string|max:10000',
-                    'program' => 'required|array|min:1|max:100', 'program.*' => 'array:kind,city,name,date,end,rooms,room_list,pax,note',
+                    'program' => 'required|array|min:1|max:100', 'program.*' => 'array:kind,city,name,date,end,rooms,room_list,pax,note,hotel_supplements,manual_estimate_cents,custom_catalog',
                     'program.*.kind' => ['required', Rule::in(['hotel', 'activity'])], 'program.*.city' => 'required|string|max:100',
                     'program.*.name' => 'required|string|max:255', 'program.*.date' => 'required|date_format:Y-m-d',
                     'program.*.end' => 'nullable|date_format:Y-m-d', 'program.*.rooms' => 'nullable|string|max:1000',
                     'program.*.room_list' => 'sometimes|array|list|max:30',
                     'program.*.room_list.*' => 'array:category,type',
-                    'program.*.room_list.*.category' => 'required|string|max:80',
-                    'program.*.room_list.*.type' => ['required', Rule::in(['SGL', 'DBL', 'TWN', 'TRP'])],
+                    'program.*.room_list.*.category' => 'required|string|max:100',
+                    'program.*.room_list.*.type' => 'required|string|max:80',
+                    'program.*.hotel_supplements' => 'sometimes|array|list|max:50',
+                    'program.*.hotel_supplements.*' => 'required|string|max:255',
+                    'program.*.manual_estimate_cents' => 'nullable|integer|min:0|max:1000000000',
+                    'program.*.custom_catalog' => 'sometimes|boolean',
                     'program.*.pax' => 'required|integer|min:1|max:1000', 'program.*.note' => 'nullable|string|max:2000',
                 ]);
                 foreach ($data['program'] as $line) {
@@ -385,7 +397,7 @@ class TripController extends Controller
                 $data = $request->validate([
                     'template_name' => 'required|string|max:120|unique:trip_program_templates,name',
                     'program' => 'required|array|min:1|max:100',
-                    'program.*' => 'array:kind,city,name,date,end,rooms,room_list,pax,note',
+                    'program.*' => 'array:kind,city,name,date,end,rooms,room_list,pax,note,hotel_supplements,manual_estimate_cents,custom_catalog',
                     'program.*.kind' => ['required', Rule::in(['hotel', 'activity'])],
                     'program.*.city' => 'required|string|max:100',
                     'program.*.name' => 'required|string|max:255',
@@ -394,8 +406,12 @@ class TripController extends Controller
                     'program.*.rooms' => 'nullable|string|max:1000',
                     'program.*.room_list' => 'sometimes|array|list|max:30',
                     'program.*.room_list.*' => 'array:category,type',
-                    'program.*.room_list.*.category' => 'required|string|max:80',
-                    'program.*.room_list.*.type' => ['required', Rule::in(['SGL', 'DBL', 'TWN', 'TRP'])],
+                    'program.*.room_list.*.category' => 'required|string|max:100',
+                    'program.*.room_list.*.type' => 'required|string|max:80',
+                    'program.*.hotel_supplements' => 'sometimes|array|list|max:50',
+                    'program.*.hotel_supplements.*' => 'required|string|max:255',
+                    'program.*.manual_estimate_cents' => 'nullable|integer|min:0|max:1000000000',
+                    'program.*.custom_catalog' => 'sometimes|boolean',
                     'program.*.pax' => 'required|integer|min:1|max:1000',
                     'program.*.note' => 'nullable|string|max:2000',
                 ]);
