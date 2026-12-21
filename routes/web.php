@@ -5,6 +5,7 @@ use App\Http\Controllers\B2bController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\HotelController;
 use App\Http\Controllers\InsightsController;
+use App\Http\Controllers\LeadTrashController;
 use App\Http\Controllers\MailSettingController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\RoleAccessController;
@@ -61,6 +62,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('hotels/{hotel}', [HotelController::class, 'show'])->name('hotels.show');
     Route::post('hotels/{hotel}/categories', [HotelController::class, 'category'])->name('hotels.category');
     Route::get('accounting', [AccountingController::class, 'index'])->name('accounting.index');
+    Route::delete('accounting/vendors/{vendor}', [AccountingController::class, 'destroyVendor'])->name('accounting.destroyVendor');
     Route::post('accounting/vendors', [AccountingController::class, 'vendor'])->name('accounting.vendor');
     Route::post('accounting/vendors/{vendor}/transactions', [AccountingController::class, 'transaction'])->name('accounting.transaction');
     Route::post('accounting/expenses', [AccountingController::class, 'expense'])->name('accounting.expense');
@@ -78,6 +80,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('b2b/partners', [B2bController::class, 'partner'])->name('b2b.partner');
     Route::get('trips', [TripController::class, 'index'])->name('trips.index');
     Route::post('trips', [TripController::class, 'store'])->name('trips.store');
+    Route::get('trips/deleted', [LeadTrashController::class, 'index'])->name('trips.trash.index');
+    Route::post('trips/deleted/{lead}/restore', [LeadTrashController::class, 'restore'])->whereNumber('lead')->name('trips.trash.restore');
+    Route::delete('trips/deleted/{lead}', [LeadTrashController::class, 'purge'])->whereNumber('lead')->name('trips.trash.purge');
+    Route::delete('trips/{trip}', [LeadTrashController::class, 'destroy'])->name('trips.destroy');
     Route::get('trips/{trip}', [TripController::class, 'show'])->name('trips.show');
     Route::post('trips/{trip}', [TripController::class, 'update'])->name('trips.update');
     Route::get('trips/{trip}/passport/{traveler}', [TripController::class, 'passport'])->name('trips.passport');

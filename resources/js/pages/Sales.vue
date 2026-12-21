@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import MoveLeadToTrash from '@/components/MoveLeadToTrash.vue';
 import FlowIcon from '@/components/FlowIcon.vue';
 import FlowStage from '@/components/FlowStage.vue';
 import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import { store, show } from '@/routes/trips';
 type Trip = {
+    can_delete_lead: boolean;
     email: string;
     phone: string;
     country: string | null;
@@ -356,6 +358,7 @@ const duration = computed(() => {
                                 <Link :href="show(trip.id)" class="flow-button"
                                     >Open file</Link
                                 >
+                                <MoveLeadToTrash v-if="trip.can_delete_lead" :lead-id="trip.id" />
                             </td>
                         </tr>
                         <tr v-if="!trips.data.length">

@@ -14,10 +14,17 @@ it('promotes a hotel vendor into the catalog and returns it to pending after del
     $this->post(route('hotels.store'), $payload)->assertSessionHasNoErrors();
     $hotel = Hotel::where('name', $vendor->name)->firstOrFail();
     $this->get(route('hotels.index'))->assertInertia(fn (Assert $page) => $page->has('pendingHotels', 0));
+    $this->get(route('hotels.show', $hotel))->assertInertia(fn (Assert $page) => $page->where('hotel.vendor_id', $vendor->id));
+    $this->get(route('accounting.index', ['view' => 'vendors', 'vendor' => $vendor->id]))
+        ->assertInertia(fn (Assert $page) => $page->where('selectedVendorId', $vendor->id)->where('vendors.0.catalog_hotel_id', $hotel->id));
+    $this->post(route('accounting.vendor'), ['id' => $vendor->id, 'name' => $vendor->name, 'type' => 'Other'])
+        ->assertSessionHasErrors('type');
     $this->post(route('hotels.store'), $payload)->assertSessionHasErrors('name');
     $this->delete(route('hotels.destroy', $hotel))->assertSessionHasNoErrors();
     expect($vendor->fresh())->not->toBeNull();
     $this->get(route('hotels.index'))->assertInertia(fn (Assert $page) => $page->has('pendingHotels', 1));
+    $this->get(route('accounting.index', ['view' => 'vendors']))
+        ->assertInertia(fn (Assert $page) => $page->where('vendors.0.catalog_hotel_id', null));
 });
 
 it('rejects hotels without a hotel vendor and protects hotels used by quotations', function () {
@@ -25,7 +32,7 @@ it('rejects hotels without a hotel vendor and protects hotels used by quotations
     $payload = ['name' => 'Unregistered', 'city' => 'Luxor', 'country' => 'Egypt', 'category' => '5 Stars', 'room_categories' => ['Standard'], 'children_policy' => '', 'supplements' => []];
     $this->post(route('hotels.store'), $payload)->assertSessionHasErrors('name');
     $hotel = Hotel::factory()->create(['name' => 'Existing Hotel', 'city' => 'Luxor', 'room_categories' => ['Standard', 'Suite']]);
-    Trip::factory()->create(['program' => [['kind' => 'hotel', 'name' => $hotel->name, 'rooms' => 'Standard Double']]]);
+    Trip::factory()->create(['program' => [['kind' => 'hotel', 'name' => mb_strtolower($hotel->name), 'rooms' => 'Standard Double']]])->delete();
     $this->delete(route('hotels.destroy', $hotel))->assertSessionHasErrors('hotel');
     $this->post(route('hotels.store'), [...$payload, 'id' => $hotel->id, 'name' => $hotel->name, 'city' => 'Cairo'])->assertSessionHasErrors('city');
     $this->post(route('hotels.store'), [...$payload, 'id' => $hotel->id, 'name' => $hotel->name, 'room_categories' => ['Suite']])->assertSessionHasErrors('room_categories');
@@ -108,4 +115,31 @@ it('prices activities by city for quotations and keeps the catalog read-only for
         ->has('activities', 3)
         ->where('activities.1.city', 'Cairo')
         ->where('activities.1.cost_cents', 7500));
+});
+
+it('deletes unused vendors separately while preserving suppliers and financial history', function () {
+    $accounting = User::factory()->create(['role' => 'accounting']);
+    $unused = Vendor::factory()->create();
+    $linked = Vendor::factory()->create();
+    $hotel = Hotel::factory()->create(['name' => $linked->name]);
+    $paid = Vendor::factory()->create(['type' => 'Transport']);
+    $reserved = Vendor::factory()->create(['type' => 'Activity']);
+    $quoted = Vendor::factory()->create(['type' => 'Hotel']);
+    Trip::factory()->create(['program' => [['kind' => 'activity', 'vendor' => $reserved->name]]]);
+    Trip::factory()->create(['program' => [['kind' => 'hotel', 'name' => mb_strtolower($quoted->name)]]])->delete();
+    $this->actingAs($accounting)->post(route('accounting.transaction', $paid), [
+        'type' => 'Advance paid to vendor', 'amount_cents' => 100, 'date' => today()->toDateString(),
+    ])->assertSessionHasNoErrors();
+
+    foreach ([$linked, $paid, $reserved, $quoted] as $vendor) {
+        $this->delete(route('accounting.destroyVendor', $vendor))->assertSessionHasErrors('vendor');
+        $this->assertModelExists($vendor);
+    }
+    $this->actingAs(User::factory()->create(['role' => 'reservation']))
+        ->delete(route('hotels.destroy', $hotel))->assertRedirect(route('hotels.index'));
+    $this->assertModelExists($linked);
+    $this->delete(route('accounting.destroyVendor', $unused))->assertForbidden();
+    $this->actingAs($accounting)->delete(route('accounting.destroyVendor', $unused))
+        ->assertRedirect(route('accounting.index', ['view' => 'vendors']));
+    $this->assertModelMissing($unused);
 });

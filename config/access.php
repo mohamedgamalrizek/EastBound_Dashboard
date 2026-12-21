@@ -11,7 +11,8 @@ return [
         'flow' => ['Flow & Access Map', ['view' => ['rep', 'manager', 'accounting', 'reservation', 'gm', 'ceo', 'b2bmanager', 'b2bsales']]],
     ],
     'CRM & sales' => [
-        'trips.leads' => ['Leads', ['view' => ['rep', 'manager', 'gm', 'ceo'], 'create' => ['rep', 'manager', 'gm']]],
+        'trips.leads' => ['Leads', ['view' => ['rep', 'manager', 'gm', 'ceo'], 'create' => ['rep', 'manager', 'gm'], 'delete' => ['manager', 'gm']]],
+        'trips.trash' => ['Deleted Leads', ['view' => ['manager', 'gm'], 'restore' => ['manager', 'gm'], 'delete_permanently' => ['gm']]],
         'trips.assign' => ['Assign Leads', ['view' => ['manager', 'gm', 'ceo'], 'assign' => 'assign']],
         'trips.lost' => ['Lost Leads', ['view' => ['manager', 'gm', 'ceo'], 'mark_lost' => 'editProgram', 'reopen' => 'assign']],
         'trips.customers' => ['Customers', ['view' => ['rep', 'manager', 'accounting', 'gm', 'ceo']]],
@@ -32,7 +33,7 @@ return [
     'Operations & catalogue' => [
         'trips.reservations' => ['Reservations Queue', ['view' => ['reservation', 'gm', 'ceo'], 'book' => 'book']],
         'trips.confirmed' => ['Confirmed Trips', ['view' => ['rep', 'manager', 'accounting', 'reservation', 'gm', 'ceo'], 'export' => 'seePlan']],
-        'hotels' => ['Hotels', [
+        'hotels' => ['Hotels & prices', [
             'view' => ['rep', 'manager', 'reservation', 'accounting', 'gm', 'ceo'],
             'create' => 'editHotels', 'update' => 'editHotels', 'delete' => 'editHotels', 'create_category' => 'editHotels',
         ]],
@@ -54,7 +55,7 @@ return [
         ]],
         'accounting.invoices' => ['Customer Invoices', ['view' => 'seeAcc', 'export' => 'seeAcc']],
         'accounting.receivables' => ['Receivables', ['view' => 'seeAcc']],
-        'accounting.vendors' => ['Vendors', ['view' => ['accounting', 'reservation', 'gm', 'ceo'], 'create' => 'editVendors', 'update' => 'editVendors', 'create_transaction' => 'payVendor', 'view_financial' => 'seeAcc']],
+        'accounting.vendors' => ['Vendors', ['view' => ['accounting', 'reservation', 'gm', 'ceo'], 'create' => 'editVendors', 'update' => 'editVendors', 'delete' => ['gm&@editVendors', 'accounting&@editVendors'], 'create_transaction' => 'payVendor', 'view_financial' => 'seeAcc']],
         'accounting.bills' => ['Vendor Bills', ['view' => 'seeAcc', 'pay' => 'payVendor', 'update' => 'payVendor']],
         'accounting.payables' => ['Payables', ['view' => 'seeAcc']],
         'accounting.expenses' => ['Company Expenses', ['view' => 'seeAcc', 'create' => 'editExp', 'delete' => 'editExp', 'download_receipt' => 'seeAcc']],

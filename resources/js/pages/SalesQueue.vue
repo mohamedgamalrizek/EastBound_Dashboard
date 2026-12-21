@@ -4,6 +4,7 @@ import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
 import { show, update, proof } from '@/routes/trips';
 import FlowStage from '@/components/FlowStage.vue';
 import FlowGuide from '@/components/FlowGuide.vue';
+import MoveLeadToTrash from '@/components/MoveLeadToTrash.vue';
 type Payment = {
     label: string;
     amount_cents: number;
@@ -13,6 +14,7 @@ type Payment = {
     confirmed_at?: string;
 };
 type Trip = {
+    can_delete_lead: boolean;
     id: number;
     name: string;
     email: string;
@@ -280,6 +282,7 @@ const today = new Date().toISOString().slice(0, 10);
                                             {{ r.team || 'Sales' }}
                                         </option>
                                     </select>
+                                    <MoveLeadToTrash v-if="t.can_delete_lead" :lead-id="t.id" />
                                 </td>
                             </tr>
                         </tbody></template

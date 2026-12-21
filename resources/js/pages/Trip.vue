@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MoveLeadToTrash from '@/components/MoveLeadToTrash.vue';
 import CompanyDocumentHeader from '@/components/CompanyDocumentHeader.vue';
 import CompanyDocumentFooter from '@/components/CompanyDocumentFooter.vue';
 import QuotationDocument from '@/components/QuotationDocument.vue';
@@ -55,6 +56,7 @@ type ItineraryDay = {
     meals: string | null;
 };
 type Trip = {
+    can_delete_lead: boolean;
     itinerary?: ItineraryDay[] | null;
     client_paid_in_full: boolean;
     confirmation_ready: boolean;
@@ -709,6 +711,7 @@ const printDocument = () => window.print();
                             >${{ (trip.price_cents / 100).toLocaleString() }}</b
                         >
                     </div>
+                    <MoveLeadToTrash v-if="trip.can_delete_lead" :lead-id="trip.id" />
                 </div>
             </div>
             <div class="sales-stepper">

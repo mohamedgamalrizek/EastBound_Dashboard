@@ -12,6 +12,7 @@ import {
     type Supplement,
 } from '@/lib/hotelCatalog';
 import { category, destroy, index, store } from '@/routes/hotels';
+import { index as accounting } from '@/routes/accounting';
 
 const props = defineProps<{
     hotel: Hotel;
@@ -263,10 +264,22 @@ function formattedDate(value: string | null | undefined): string {
             </div>
             <div class="catalog-actions">
                 <Link :href="index()" class="flow-button">All hotels</Link>
-                <template v-if="canDelete">
+                <Link
+                    v-if="hotel.vendor_id"
+                    :href="
+                        accounting({
+                            query: { view: 'vendors', vendor: hotel.vendor_id },
+                        })
+                    "
+                    class="flow-button"
+                >
+                    View vendor
+                </Link>
+                <template v-if="canDelete && !hotel.usage_count">
                     <template v-if="deleting">
                         <span class="catalog-small catalog-warning"
-                            >Delete this hotel?</span
+                            >Remove this hotel and its prices from the catalog?
+                            The vendor record will stay.</span
                         >
                         <button
                             type="button"
@@ -274,14 +287,18 @@ function formattedDate(value: string | null | undefined): string {
                             :disabled="deleteForm.processing || saving"
                             @click="deleteForm.delete(destroy.url(hotel.id))"
                         >
-                            Yes, delete
+                            Remove hotel
                         </button>
                         <button
                             type="button"
                             class="flow-button catalog-neutral catalog-compact"
-                            @click="deleting = false"
+                            :disabled="deleteForm.processing"
+                            @click="
+                                deleting = false;
+                                deleteForm.clearErrors();
+                            "
                         >
-                            No
+                            Cancel
                         </button>
                     </template>
                     <button
@@ -290,11 +307,17 @@ function formattedDate(value: string | null | undefined): string {
                         class="flow-button catalog-neutral"
                         @click="deleting = true"
                     >
-                        Delete hotel
+                        Remove from catalog
                     </button>
                 </template>
             </div>
         </div>
+        <p
+            v-if="canDelete && hotel.usage_count"
+            class="flow-info catalog-warning"
+        >
+            This hotel is used in quotations and cannot be removed.
+        </p>
         <p
             v-if="
                 errors ||

@@ -61,6 +61,7 @@ export type Vendor = {
     type: string;
     country: string;
     contact: string;
+    catalog_hotel_id?: number | null;
 };
 export type Transaction = {
     id: number;

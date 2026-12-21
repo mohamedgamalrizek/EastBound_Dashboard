@@ -113,7 +113,7 @@ class AccessMatrix
     public static function landing(User $user): ?string
     {
         $direct = [
-            'roles' => 'roles.index', 'users' => 'users.index', 'hotels' => 'hotels.index',
+            'trips.trash' => 'trips.trash.index', 'roles' => 'roles.index', 'users' => 'users.index', 'hotels' => 'hotels.index',
             'website' => 'website-studio.index', 'system' => 'system-settings.index', 'notifications' => 'notifications.index',
             'flow' => 'flow', 'account.profile' => 'profile.edit', 'account.appearance' => 'appearance.edit', 'account.security' => 'security.edit',
         ];

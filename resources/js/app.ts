@@ -27,6 +27,7 @@ void createInertiaApp({
                 'B2bWork',
                 'Insights',
                 'SalesQueue',
+                'DeletedLeads',
                 'Hotels',
                 'Accounting',
                 'FlowMap',

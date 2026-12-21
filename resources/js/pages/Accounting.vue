@@ -13,9 +13,11 @@ import {
     transaction,
     expense as saveExpense,
     destroyExpense,
+    destroyVendor,
     receipt,
 } from '@/routes/accounting';
 import { index as b2bIndex } from '@/routes/b2b';
+import { show as showHotel } from '@/routes/hotels';
 import {
     money,
     day,
@@ -317,6 +319,11 @@ const stats = computed(() => {
         ];
     return [];
 });
+const deleteVendor = useForm<Record<string, never>>({});
+const confirmVendorDelete = ref(false);
+const vendorHasTransactions = computed(() =>
+    props.transactions.some((entry) => entry.vendor_id === current.value?.v.id),
+);
 const vendorForm = useForm({
     id: null as number | null,
     name: '',
@@ -325,6 +332,8 @@ const vendorForm = useForm({
     contact: '',
 });
 function selectVendor(v: Vendor) {
+    confirmVendorDelete.value = false;
+    deleteVendor.clearErrors();
     selectedVendor.value = v.id;
     Object.assign(vendorForm, {
         id: v.id,
@@ -346,6 +355,19 @@ watch(
 function closeVendor() {
     selectedVendor.value = null;
     vendorForm.reset();
+    cancelVendorDeletion();
+}
+function cancelVendorDeletion() {
+    confirmVendorDelete.value = false;
+    deleteVendor.clearErrors();
+}
+function removeVendor() {
+    if (current.value) {
+        deleteVendor.delete(destroyVendor.url(current.value.v.id), {
+            onSuccess: closeVendor,
+            preserveScroll: true,
+        });
+    }
 }
 const tx = useForm({
     type: 'Advance paid to vendor',
@@ -465,8 +487,78 @@ function downloadInvoice() {
                 >
                     All vendors</button
                 ><FlowGuide v-else-if="view !== 'report'" />
+                <Link
+                    v-if="
+                        view === 'vendors' &&
+                        current?.v.catalog_hotel_id &&
+                        can('hotels.view')
+                    "
+                    :href="showHotel(current.v.catalog_hotel_id)"
+                    class="flow-button"
+                >
+                    View hotel &amp; prices
+                </Link>
+                <template
+                    v-if="
+                        view === 'vendors' &&
+                        current &&
+                        can('accounting.vendors.delete') &&
+                        !current.v.catalog_hotel_id &&
+                        !vendorHasTransactions
+                    "
+                >
+                    <button
+                        v-if="!confirmVendorDelete"
+                        type="button"
+                        class="flow-button"
+                        @click="confirmVendorDelete = true"
+                    >
+                        Delete vendor
+                    </button>
+                    <template v-else>
+                        <span>Permanently delete {{ current.v.name }}?</span>
+                        <button
+                            type="button"
+                            class="flow-button primary"
+                            :disabled="deleteVendor.processing"
+                            @click="removeVendor"
+                        >
+                            Delete vendor
+                        </button>
+                        <button
+                            type="button"
+                            class="flow-button"
+                            :disabled="deleteVendor.processing"
+                            @click="cancelVendorDeletion"
+                        >
+                            Cancel
+                        </button>
+                    </template>
+                </template>
             </div>
         </div>
+        <template
+            v-if="
+                view === 'vendors' &&
+                current &&
+                can('accounting.vendors.delete')
+            "
+        >
+            <p v-if="current.v.catalog_hotel_id" class="flow-info">
+                Remove the linked hotel from Hotels &amp; prices before deleting
+                this vendor.
+            </p>
+            <p v-else-if="vendorHasTransactions" class="flow-info">
+                This vendor has accounting records and cannot be deleted.
+            </p>
+            <p
+                v-else-if="deleteVendor.errors.vendor"
+                role="alert"
+                class="flow-error"
+            >
+                {{ deleteVendor.errors.vendor }}
+            </p>
+        </template>
         <div v-if="intros[view] && !current" class="flow-info">
             {{ intros[view] }}
         </div>

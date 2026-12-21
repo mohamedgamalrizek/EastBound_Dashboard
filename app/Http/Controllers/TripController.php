@@ -86,7 +86,16 @@ class TripController extends Controller
         }
 
         if (in_array($view, ['leads', 'lost'], true)) {
-            return Inertia::render('Sales', ['trips' => $query->latest('id')->paginate(30)->withQueryString(), 'view' => $view]);
+            $canDelete = $request->user()->can('trips.leads.delete');
+            if ($canDelete) {
+                $query->addSelect(['invoice_code', 'program', 'payments']);
+            }
+            $leads = $query->latest('id')->paginate(30)->withQueryString()->through(fn (Trip $trip): array => [
+                ...Arr::except($trip->toArray(), ['invoice_code', 'program', 'payments']),
+                'can_delete_lead' => $canDelete && $trip->canMoveToLeadTrash(),
+            ]);
+
+            return Inertia::render('Sales', ['trips' => $leads, 'view' => $view]);
         }
         $query->addSelect(['program', 'payments', 'history', 'created_at', 'assigned_at']);
         $rows = $query->latest('id')->paginate(30)->withQueryString()->through(function (Trip $trip) use ($request, $view): array {
@@ -96,6 +105,7 @@ class TripController extends Controller
             $row['services'] = $program->count();
             $row['booked'] = $program->where('status', 'booked')->count();
             $row['all_paid'] = $trip->stage === 'booked' && $this->allPaid($trip);
+            $row['can_delete_lead'] = $view === 'assign' && $request->user()->can('trips.leads.delete') && $trip->canMoveToLeadTrash();
             $row['received_cents'] = $payments->where('status', 'confirmed')->sum('amount_cents');
             $row['customer_since'] = $payments->where('status', 'confirmed')->min('confirmed_at');
             $row['last_activity'] = collect($trip->history ?? [])->last()['at'] ?? null;
@@ -180,6 +190,7 @@ class TripController extends Controller
         Gate::authorize('trips.file.view');
         $this->access($request, $trip);
         $data = $trip->load('owner:id,name,team')->toArray();
+        $data['can_delete_lead'] = $request->user()->can('trips.leads.delete') && $trip->canMoveToLeadTrash();
         $data['client_paid_in_full'] = $this->clientPaidInFull($trip);
         $data['confirmation_ready'] = $this->allServicesBooked($trip) && $data['client_paid_in_full'];
         $data['all_paid'] = $this->allPaid($trip);
@@ -265,7 +276,8 @@ class TripController extends Controller
                 if ($action === 'book') {
                     abort_if(($program[$line]['status'] ?? '') === 'booked', 409);
                     $data = $request->validate(['vendor' => 'required|string|max:255', 'cost_cents' => 'required|integer|min:1|max:100000000000', 'confirmation' => 'required|string|max:255', 'due' => 'required|date_format:Y-m-d']);
-                    Vendor::firstOrCreate(['name' => $data['vendor']], ['type' => $program[$line]['kind'] === 'hotel' ? 'Hotel' : 'Activity']);
+                    $vendor = Vendor::firstOrCreate(['name' => $data['vendor']], ['type' => $program[$line]['kind'] === 'hotel' ? 'Hotel' : 'Activity']);
+                    Vendor::lockForUpdate()->findOrFail($vendor->id);
                     $program[$line] = [...$program[$line], ...$data, 'status' => 'booked', 'bill_code' => 'BILL-'.$trip->id.'-'.($line + 1), 'booked_at' => now()->toIso8601String(), 'installments' => [['amount_cents' => (int) $data['cost_cents'], 'due' => $data['due'], 'paid' => false]]];
                 } else {
                     abort_unless(($program[$line]['status'] ?? '') === 'booked', 409);

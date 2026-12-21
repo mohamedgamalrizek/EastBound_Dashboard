@@ -7,6 +7,7 @@ import { index as systemSettingsIndex } from '@/routes/system-settings';
 import { index as websiteStudioIndex } from '@/routes/website-studio';
 import { index as rolesIndex } from '@/routes/roles';
 import { edit as editProfile } from '@/routes/profile';
+import { index as deletedLeads } from '@/routes/trips/trash';
 import { index as salesIndex } from '@/routes/trips';
 const views: Record<string, string> = {
     'Reservations Queue': 'reservations',
@@ -102,6 +103,7 @@ const groups = [
             ['Assign Leads', 'trips.assign.view'],
             ['Leads', 'trips.leads.view'],
             ['Lost Leads', 'trips.lost.view'],
+            ['Deleted Leads', 'trips.trash.view'],
             ['Customers', 'trips.customers.view'],
         ],
     },
@@ -293,6 +295,13 @@ const menu = computed(() =>
                             class="nav-count"
                             >{{ flow.counts[item[0]] }}</span
                         ></Link
+                    >
+                    <Link
+                        v-else-if="item[0] === 'Deleted Leads'"
+                        :href="deletedLeads()"
+                        class="flow-nav"
+                        :class="{ selected: page.component === 'DeletedLeads' }"
+                        ><FlowIcon name="trash" />{{ item[0] }}</Link
                     >
                     <Link
                         v-else-if="b2bViews[item[0]]"

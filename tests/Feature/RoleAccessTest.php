@@ -2,8 +2,10 @@
 
 use App\Models\AccessRole;
 use App\Models\Hotel;
+use App\Models\PartnerBooking;
 use App\Models\Trip;
 use App\Models\User;
+use App\Models\Vendor;
 use App\Models\WebsiteContent;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -84,8 +86,41 @@ it('allows deleting a hotel independently from adding or editing one', function 
     $this->post(route('hotels.store'), [])->assertForbidden();
     $this->post(route('hotels.store'), ['id' => $hotel->id])->assertForbidden();
     $this->post(route('hotels.category', $hotel), ['name' => 'Upgrade'])->assertForbidden();
+    $this->delete(route('accounting.destroyVendor', Vendor::factory()->create()))->assertForbidden();
     $this->delete(route('hotels.destroy', $hotel))->assertRedirect();
     expect($hotel->fresh())->toBeNull();
+});
+
+it('exposes and grants vendor deletion independently through Roles and Permissions', function () {
+    $admin = User::factory()->create(['role' => 'gm']);
+    $this->actingAs($admin)->get(route('roles.index'))->assertInertia(fn (Assert $page) => $page
+        ->where('matrix.Accounting', fn ($rows): bool => collect($rows)
+            ->where('key', 'accounting.vendors')->pluck('actions')->collapse()->contains('key', 'accounting.vendors.delete')));
+
+    $this->post(route('roles.store'), [
+        'name' => 'Vendor removal', 'read_only' => false,
+        'matrix_permissions' => ['accounting.vendors.view', 'accounting.vendors.delete'],
+    ])->assertSessionHasNoErrors();
+    $role = AccessRole::where('name', 'Vendor removal')->sole();
+    $vendor = Vendor::factory()->create();
+    $hotel = Hotel::factory()->create();
+
+    $this->actingAs(User::factory()->create(['role' => $role->key]));
+    $this->post(route('accounting.vendor'), ['id' => $vendor->id])->assertForbidden();
+    $this->delete(route('hotels.destroy', $hotel))->assertForbidden();
+    $this->delete(route('accounting.destroyVendor', $vendor))->assertRedirect();
+    $this->assertModelMissing($vendor);
+});
+
+it('keeps accounting invoices scoped to assigned records for a sales rep', function () {
+    $role = AccessRole::factory()->create(['profile' => 'rep', 'matrix_permissions' => ['accounting.invoices.view']]);
+    $rep = User::factory()->create(['role' => $role->key]);
+    $own = PartnerBooking::factory()->create(['status' => 'Approved', 'owner_id' => $rep->id]);
+    PartnerBooking::factory()->create(['status' => 'Approved', 'owner_id' => User::factory()]);
+
+    $this->actingAs($rep)->get(route('accounting.index', ['view' => 'invoices']))
+        ->assertInertia(fn (Assert $page) => $page->has('bookings', 1)
+            ->where('bookings.0.id', $own->id)->missing('bookings.0.cost_cents'));
 });
 
 it('preserves record ownership and applies read-only mode to matrix roles', function () {

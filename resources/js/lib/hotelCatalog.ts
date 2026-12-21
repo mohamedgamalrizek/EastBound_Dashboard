@@ -24,6 +24,7 @@ export type Hotel = {
     rate_periods: RatePeriod[];
     supplements: Supplement[];
     usage_count?: number;
+    vendor_id?: number | null;
 };
 export type ActivityRate = {
     id: number;

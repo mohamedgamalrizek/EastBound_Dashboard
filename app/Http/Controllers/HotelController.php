@@ -9,6 +9,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\LazyCollection;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -34,8 +35,12 @@ class HotelController extends Controller
     {
         Gate::authorize('hotels.view');
 
+        $vendorId = Gate::allows('accounting.vendors.view')
+            ? Vendor::whereRaw('LOWER(name) = ?', [mb_strtolower($hotel->name)])->orderBy('id')->value('id')
+            : null;
+
         return Inertia::render('Hotels', [
-            'hotel' => [...$this->catalogHotel($hotel), 'usage_count' => count($this->usage($hotel))],
+            'hotel' => [...$this->catalogHotel($hotel), 'usage_count' => count($this->usage($hotel)), 'vendor_id' => $vendorId],
             'today' => today()->toDateString(),
         ]);
     }
@@ -105,7 +110,7 @@ class HotelController extends Controller
                 $locked = Hotel::lockForUpdate()->findOrFail($hotel->id);
                 $removedRooms = array_diff($locked->room_categories, $data['room_categories']);
                 $cityChanged = $data['city'] !== $locked->city;
-                $usage = $cityChanged || $removedRooms ? $this->usage($locked) : [];
+                $usage = $cityChanged || $removedRooms ? $this->usage($locked)->all() : [];
                 if ($data['name'] !== $locked->name || ($cityChanged && $usage)) {
                     throw ValidationException::withMessages(['city' => 'The name comes from Vendors. A hotel used in quotations cannot change city.']);
                 }
@@ -134,18 +139,26 @@ class HotelController extends Controller
         return $creating ? to_route('hotels.show', $hotel) : back();
     }
 
-    private function usage(Hotel $hotel): array
+    /** @return LazyCollection<int, array<string, mixed>> */
+    private function usage(Hotel $hotel): LazyCollection
     {
-        return Trip::select('program')->get()->flatMap(fn (Trip $trip) => collect($trip->program ?? [])->filter(fn (array $line): bool => ($line['kind'] ?? '') === 'hotel' && ($line['name'] ?? '') === $hotel->name))->all();
+        $name = mb_strtolower($hotel->name);
+
+        return Trip::withTrashed()->whereNotNull('program')->select(['id', 'program'])->lazyById()
+            ->flatMap(fn (Trip $trip) => collect($trip->program)->filter(fn (array $line): bool => ($line['kind'] ?? '') === 'hotel' && mb_strtolower($line['name'] ?? '') === $name))
+            ->values();
     }
 
     public function destroy(Hotel $hotel): RedirectResponse
     {
         Gate::authorize('hotels.delete');
-        if ($this->usage($hotel)) {
-            throw ValidationException::withMessages(['hotel' => 'This hotel is used in quotation lines and cannot be deleted.']);
-        }
-        $hotel->delete();
+        DB::transaction(function () use ($hotel): void {
+            $hotel = Hotel::lockForUpdate()->findOrFail($hotel->id);
+            if ($this->usage($hotel)->isNotEmpty()) {
+                throw ValidationException::withMessages(['hotel' => 'This hotel is used in quotation lines and cannot be deleted.']);
+            }
+            $hotel->delete();
+        });
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Hotel removed from the catalog. It stays in Vendors.']);
 
         return to_route('hotels.index');
