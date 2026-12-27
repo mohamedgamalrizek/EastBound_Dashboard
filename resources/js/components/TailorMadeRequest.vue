@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { useForm, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
+import { dateAfter } from '@/lib/tripProgram';
 import { tailorMade } from '@/routes/b2b';
 import DestinationPicker from './DestinationPicker.vue';
 import BookingTravelers, { type Traveler } from './BookingTravelers.vue';
 const emit = defineEmits<{ close: [] }>();
+const props = defineProps<{ today: string }>();
+const noticeDays = usePage().props.system.booking_notice_days;
+const minDate = dateAfter(props.today, noticeDays);
 const form = useForm({
-    check_in: '',
+    check_in: dateAfter(props.today, Math.max(30, noticeDays)),
     adults: 2,
     children: 0,
     singles: 0,
@@ -24,19 +28,8 @@ const form = useForm({
         program: '',
     },
 });
-const minDate = new Date(
-    Date.now() + usePage().props.system.booking_notice_days * 86400000,
-)
-    .toISOString()
-    .slice(0, 10);
 const checkout = computed(() =>
-    form.check_in
-        ? new Date(
-              Date.parse(form.check_in) + form.tailor_made.nights * 86400000,
-          )
-              .toISOString()
-              .slice(0, 10)
-        : '—',
+    form.check_in ? dateAfter(form.check_in, form.tailor_made.nights) : '—',
 );
 function submit() {
     form.transform((data) => ({

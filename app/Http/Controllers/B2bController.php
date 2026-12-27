@@ -38,7 +38,7 @@ class B2bController extends Controller
         }
         $canSeeBookingCosts = ! $partner && $request->user()->can('b2b.bookings.view_costs');
         $canSeePackageCosts = ! $partner && $request->user()->can('b2b.packages.view_costs');
-        $bookings = PartnerBooking::with('user:id,name')->latest('id');
+        $bookings = PartnerBooking::with(['user:id,name,email,team,payment_terms,credit_limit_cents', 'owner:id,name'])->latest('id');
         if ($partner) {
             $bookings->where('user_id', $request->user()->id);
         }
@@ -50,7 +50,10 @@ class B2bController extends Controller
             $data['received_cents'] = $booking->receivedCents();
             $data['remaining_cents'] = max(0, $booking->total_cents - $booking->receivedCents());
             $data['travelers'] = collect($booking->travelers ?? [])->map(fn (array $t): array => Arr::except($t, ['copy_path']))->all();
-            $data['payments'] = collect($booking->payments ?? [])->map(fn (array $p): array => Arr::except($p, ['receipt_path']))->all();
+            $data['payments'] = collect($booking->payments ?? [])->map(fn (array $p): array => [
+                ...Arr::except($p, ['receipt_path', 'receipts']),
+                'receipts' => array_map(fn (array $file): array => Arr::only($file, ['name']), $this->paymentReceipts($p)),
+            ])->all();
             if (! $canSeeBookingCosts) {
                 unset($data['cost_cents']);
             }
@@ -58,8 +61,19 @@ class B2bController extends Controller
             return $data;
         });
 
+        if (in_array($view, ['overview', 'bookings'], true) && ! $partner) {
+            $balances = $rows->whereIn('status', ['Approved', 'Reservation'])->groupBy('user_id')
+                ->map(fn ($files): int => $files->sum('remaining_cents'));
+            $rows = $rows->map(fn (array $row): array => [
+                ...$row,
+                'available_credit_cents' => $row['user']['credit_limit_cents'] - ($balances[$row['user_id']] ?? 0),
+            ]);
+        }
+
         return Inertia::render(in_array($view, ['overview', 'reservation'], true) ? 'B2bWork' : 'B2b', [
-            'salesPeople' => $request->user()->can('b2b.overview.assign') ? User::whereIn('role', AccessRole::keysFor(['b2bsales', 'b2bmanager']))->where('active', true)->get(['id', 'name']) : [], 'view' => $view, 'partner' => $partner, 'selectedBooking' => $request->integer('booking') ?: null, 'selectedInvoice' => $request->integer('invoice') ?: null, 'credentials' => $view === 'partners' ? $request->session()->pull('partner_credentials') : null, 'packages' => $view === 'packages' ? $packages->orderBy('title')->get()->map(function (TravelPackage $package) use ($partner, $rows, $canSeePackageCosts): array {
+            'salesPeople' => $view === 'overview' ? User::whereIn('role', AccessRole::keysFor('b2bsales'))->where('active', true)->orderBy('name')->get(['id', 'name']) : [],
+            'today' => now()->toDateString(),
+            'view' => $view, 'partner' => $partner, 'selectedBooking' => $request->integer('booking') ?: null, 'selectedInvoice' => $request->integer('invoice') ?: null, 'credentials' => $view === 'partners' ? $request->session()->pull('partner_credentials') : null, 'packages' => $view === 'packages' ? $packages->orderBy('title')->get()->map(function (TravelPackage $package) use ($partner, $rows, $canSeePackageCosts): array {
                 $row = $package->toArray();
                 if (! $canSeePackageCosts) {
                     unset($row['adult_cost_cents'], $row['child_cost_cents']);
@@ -74,6 +88,14 @@ class B2bController extends Controller
                 return [...$user->toArray(), 'bookings_count' => $rows->where('user_id', $user->id)->count(), 'open_balance' => $rows->where('user_id', $user->id)->whereIn('status', ['Approved', 'Reservation'])->sum('remaining_cents')];
             }) : [],
         ]);
+    }
+
+    public function packageVisibility(Request $request, TravelPackage $package): RedirectResponse
+    {
+        Gate::authorize('b2b.packages.update');
+        $package->forceFill($request->validate(['active' => 'required|boolean']))->save();
+
+        return back();
     }
 
     public function package(Request $request): RedirectResponse
@@ -120,36 +142,45 @@ class B2bController extends Controller
             if (! $rate) {
                 throw ValidationException::withMessages(['check_in' => 'No season rate is available for this date.']);
             }
-            $children = $data['children'];
+            $children = (int) $data['children'];
             if ($package->rates) {
                 if (count($data['child_ages'] ?? []) !== $children || collect($data['child_ages'] ?? [])->contains(fn (int $age): bool => $age > $package->child_max)) {
                     throw ValidationException::withMessages(['child_ages' => 'Enter a valid age for every child.']);
                 }
                 $children = collect($data['child_ages'] ?? [])->filter(fn (int $age): bool => $age >= $package->free_under)->count();
             }
-            foreach ($data['supplement_ids'] ?? [] as $id) {
+            $supplementIds = array_map('intval', $data['supplement_ids'] ?? []);
+            foreach ($supplementIds as $id) {
                 if (! array_key_exists($id, $package->supplements ?? [])) {
                     throw ValidationException::withMessages(['supplement_ids' => 'Choose a supplement from this package.']);
                 }
             }
-            $lines = [
-                ['label' => 'Adults × '.$data['adults'], 'amount_cents' => $data['adults'] * $rate['adult_cents']],
-                ['label' => 'Children × '.$children, 'amount_cents' => $children * $rate['child_cents']],
-                ['label' => 'Single supplement × '.($data['singles'] ?? 0), 'amount_cents' => ($data['singles'] ?? 0) * $rate['single_cents']],
-            ];
+            $lines = [['label' => 'Adults × '.$data['adults'].(! empty($rate['season']) ? ' — '.$rate['season'].' season' : ''), 'amount_cents' => $data['adults'] * $rate['adult_cents']]];
+            if ($children > 0) {
+                $lines[] = ['label' => 'Children × '.$children, 'amount_cents' => $children * $rate['child_cents']];
+            }
+            if ($children < $data['children']) {
+                $lines[] = ['label' => 'Infants × '.($data['children'] - $children).' — free', 'amount_cents' => 0];
+            }
+            if (! empty($data['singles'])) {
+                $lines[] = ['label' => 'Single supplement × '.$data['singles'], 'amount_cents' => $data['singles'] * $rate['single_cents']];
+            }
             $total = $data['adults'] * $rate['adult_cents'] + $children * $rate['child_cents'] + ($data['singles'] ?? 0) * $rate['single_cents'];
             $cost = $data['adults'] * $rate['adult_cost_cents'] + $children * $rate['child_cost_cents'] + ($data['singles'] ?? 0) * $rate['single_cost_cents'];
+            $supplements = [];
             foreach ($package->supplements ?? [] as $index => $supplement) {
-                if ($supplement['mandatory'] || in_array($index, $data['supplement_ids'] ?? [], true)) {
+                if ($supplement['mandatory'] || in_array($index, $supplementIds, true)) {
+                    $supplements[] = $supplement['name'];
                     $lines[] = ['label' => $supplement['name'].' × '.($data['adults'] + $children), 'amount_cents' => ($data['adults'] + $children) * $supplement['price_cents']];
                     $total += ($data['adults'] + $children) * $supplement['price_cents'];
                     $cost += ($data['adults'] + $children) * $supplement['cost_cents'];
                 }
             }
+            $childAges = $package->rates ? array_map('intval', $data['child_ages'] ?? []) : null;
             unset($data['child_ages'], $data['supplement_ids']);
-            $data['travelers'] = $this->travelers($request, $data['adults'], $data['children'], (bool) $package->rates);
+            $data['travelers'] = $this->travelers($request, $data['adults'], $data['children'], (bool) $package->rates, $childAges);
             $booking = new PartnerBooking;
-            $booking->forceFill([...$data, 'user_id' => $request->user()->id, 'travel_package_id' => $package->id, 'snapshot' => [...$package->only(['title', 'language', 'destination', 'days', 'nights', 'program', 'included']), 'adult_cents' => $rate['adult_cents'], 'child_cents' => $rate['child_cents'], 'season' => $rate['season'] ?? null],
+            $booking->forceFill([...$data, 'user_id' => $request->user()->id, 'travel_package_id' => $package->id, 'snapshot' => [...$package->only(['title', 'language', 'destination', 'days', 'nights', 'program', 'included']), 'adult_cents' => $rate['adult_cents'], 'child_cents' => $rate['child_cents'], 'season' => $rate['season'] ?? null, 'supplements' => $supplements],
                 'price_lines' => $lines, 'owner_id' => $this->nextOwner(), 'total_cents' => $total,
                 'cost_cents' => $cost,
                 'history' => [['action' => 'Requested', 'by' => $request->user()->name, 'at' => now()->toIso8601String()]]])->save();
@@ -157,11 +188,11 @@ class B2bController extends Controller
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Booking request sent. Our team will confirm availability.']);
 
-        return to_route('b2b.index', ['view' => 'bookings']);
+        return redirect()->to(route('b2b.index', ['view' => 'packages']).'#my-bookings');
     }
 
     /** @return list<array<string, mixed>> */
-    private function travelers(Request $request, int $adults, int $children, bool $required): array
+    private function travelers(Request $request, int $adults, int $children, bool $required, ?array $childAges = null): array
     {
         $data = $request->validate([
             'travelers' => [$required ? 'required' : 'sometimes', 'array', 'size:'.($adults + $children)],
@@ -175,6 +206,13 @@ class B2bController extends Controller
         $travelers = $data['travelers'] ?? [];
         if ($travelers && (collect($travelers)->where('type', 'Adult')->count() !== $adults || collect($travelers)->where('type', 'Child')->count() !== $children)) {
             throw ValidationException::withMessages(['travelers' => 'The traveler list must match the adults and children.']);
+        }
+        if ($childAges !== null) {
+            $travelerAges = collect($travelers)->where('type', 'Child')
+                ->map(fn (array $traveler): ?int => isset($traveler['age']) ? (int) $traveler['age'] : null)->values()->all();
+            if ($travelerAges !== $childAges) {
+                throw ValidationException::withMessages(['child_ages' => 'Child ages must match the traveler details.']);
+            }
         }
         foreach ($travelers as $index => &$traveler) {
             unset($traveler['copy']);
@@ -231,7 +269,7 @@ class B2bController extends Controller
         ])->save();
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Tailor-made request sent — our team will price it and confirm.']);
 
-        return to_route('b2b.index', ['view' => 'bookings']);
+        return redirect()->to(route('b2b.index', ['view' => 'packages']).'#my-bookings');
     }
 
     public function decision(Request $request, PartnerBooking $booking): RedirectResponse
@@ -247,11 +285,12 @@ class B2bController extends Controller
             $booking = PartnerBooking::lockForUpdate()->findOrFail($booking->id);
             if ($action === 'assign') {
                 abort_unless(in_array($booking->status, ['Pending', 'Reservation'], true), 403);
-                $owner = $request->validate(['owner_id' => ['required', Rule::exists('users', 'id')->whereIn('role', AccessRole::keysFor(['b2bsales', 'b2bmanager']))->where('active', true)]]);
+                $owner = $request->validate(['owner_id' => ['required', Rule::exists('users', 'id')->whereIn('role', AccessRole::keysFor('b2bsales'))->where('active', true)]]);
                 $booking->owner_id = $owner['owner_id'];
             } elseif (in_array($action, ['confirm', 'unavailable'], true)) {
                 abort_unless($booking->status === 'Reservation', 409);
-                $booking->reservation_note = $request->validate(['reservation_note' => 'required|string|max:10000'])['reservation_note'];
+                $notes = $request->validate(['reservation_note' => [$action === 'confirm' ? 'required' : 'nullable', 'string', 'max:10000']]);
+                $booking->reservation_note = $notes['reservation_note'] ?? null;
                 $booking->reservation_by = $request->user()->name;
                 $booking->reservation_at = now();
                 $booking->status = $action === 'confirm' ? 'Approved' : 'Rejected';
@@ -259,7 +298,7 @@ class B2bController extends Controller
                     $booking->approved_at = now();
                     $booking->invoice_code = 'INV-B2B-'.now()->format('Y').'-'.$booking->id;
                 } else {
-                    $booking->reason = 'Not available on these dates — '.$booking->reservation_note;
+                    $booking->reason = 'Not available on these dates'.($booking->reservation_note ? ' — '.$booking->reservation_note : '. Please contact us for other dates.');
                 }
             } else {
                 abort_unless($booking->status === 'Pending', 409);
@@ -288,7 +327,7 @@ class B2bController extends Controller
                     $booking->status = 'Rejected';
                 }
             }
-            $booking->history = [...($booking->history ?? []), ['action' => $action, 'by' => $request->user()->name, 'at' => now()->toIso8601String()]];
+            $booking->history = [...($booking->history ?? []), ['action' => $action, 'by' => $request->user()->name, 'role' => $request->user()->workflowRole(), 'at' => now()->toIso8601String()]];
             $booking->save();
         });
 
@@ -302,6 +341,14 @@ class B2bController extends Controller
         Gate::authorize($request->filled('id') ? 'b2b.partners.update' : 'b2b.partners.create');
         $existing = $request->filled('id') ? User::findOrFail($request->integer('id')) : null;
         abort_if($existing && $existing->workflowRole() !== 'b2b', 403);
+        if ($existing && $request->boolean('reset_password')) {
+            $password = Str::password(16);
+            $existing->forceFill(['password' => $password, 'remember_token' => null])->save();
+            $request->session()->flash('partner_credentials', ['username' => $existing->username ?: $existing->email, 'password' => $password]);
+            Inertia::flash('toast', ['type' => 'success', 'message' => 'New partner password generated.']);
+
+            return back();
+        }
         $data = $request->validate(['id' => 'nullable|integer|exists:users,id', 'name' => 'required|string|max:255', 'email' => ['required', 'email', 'lowercase', 'max:255', Rule::unique('users')->ignore($existing)], 'payment_terms' => ['sometimes', Rule::in(['Cash', 'Credit'])], 'credit_limit_cents' => 'sometimes|required|integer|min:0|max:100000000000', 'team' => 'nullable|string|max:255', 'active' => 'required|boolean', 'username' => ['nullable', 'string', 'lowercase', 'regex:/^[a-z0-9_-]+$/', 'max:50', Rule::unique('users')->ignore($existing), Rule::unique('users', 'email')->ignore($existing)], 'password' => ['nullable', 'string', 'min:12', 'max:255']]);
         if (($data['payment_terms'] ?? $existing?->payment_terms) === 'Credit' && ($data['credit_limit_cents'] ?? $existing?->credit_limit_cents ?? 0) <= 0) {
             throw ValidationException::withMessages(['credit_limit_cents' => 'Enter a positive credit limit for a credit partner.']);
@@ -317,6 +364,9 @@ class B2bController extends Controller
                 $generated = Str::password(16);
                 $data['password'] = $generated;
             }
+        }
+        if ($user->exists && isset($data['password'])) {
+            $data['remember_token'] = null;
         }
         $user->forceFill([...$data, 'role' => 'b2b', 'email_verified_at' => now()])->save();
 
@@ -344,26 +394,42 @@ class B2bController extends Controller
     public function payment(Request $request, PartnerBooking $booking): RedirectResponse
     {
         Gate::authorize('b2b.collections.collect');
-        $data = $request->validate(['amount_cents' => 'required|integer|min:1|max:100000000000', 'date' => 'required|date_format:Y-m-d|before_or_equal:today', 'method' => ['required', Rule::in(['Bank transfer', 'Cash', 'Card', 'Other'])], 'reference' => 'nullable|string|max:255', 'receipt' => 'required|file|mimes:pdf,png,jpg,jpeg|max:10240']);
-        $path = $request->file('receipt')->store('b2b-receipts', 'local');
-        abort_unless($path, 500);
+        $data = $request->validate([
+            'amount_cents' => 'required|integer|min:1|max:100000000000',
+            'date' => 'required|date_format:Y-m-d|before_or_equal:today',
+            'method' => ['required', Rule::in(['Bank transfer', 'Cash', 'Card', 'Cheque', 'Other'])],
+            'reference' => 'nullable|string|max:255',
+            'receipt' => 'required_without:receipts|nullable|file|mimes:pdf,png,jpg,jpeg|max:10240',
+            'receipts' => 'required_without:receipt|array|list|min:1|max:10',
+            'receipts.*' => 'required|file|mimes:pdf,png,jpg,jpeg|max:10240',
+        ]);
+        $files = $request->file('receipts', []);
+        if ($request->hasFile('receipt')) {
+            $files[] = $request->file('receipt');
+        }
+        unset($data['receipt'], $data['receipts']);
+        $receipts = [];
         try {
-            DB::transaction(function () use ($request, $booking, $data, $path): void {
+            foreach ($files as $file) {
+                $path = $file->store('b2b-receipts', 'local');
+                abort_unless($path, 500);
+                $receipts[] = ['path' => $path, 'name' => $file->getClientOriginalName()];
+            }
+            DB::transaction(function () use ($request, $booking, $data, $receipts): void {
                 $booking = PartnerBooking::lockForUpdate()->findOrFail($booking->id);
                 abort_unless($booking->status === 'Approved' && ! $booking->paid_at, 409);
                 if ($data['amount_cents'] > $booking->total_cents - $booking->receivedCents()) {
                     throw ValidationException::withMessages(['amount_cents' => 'Payment exceeds the remaining balance.']);
                 }
-                unset($data['receipt']);
-                $booking->payments = [...($booking->payments ?? []), [...$data, 'id' => (string) Str::uuid(), 'receipt_path' => $path, 'receipt_name' => $request->file('receipt')->getClientOriginalName(), 'by' => $request->user()->name]];
+                $booking->payments = [...($booking->payments ?? []), [...$data, 'id' => (string) Str::uuid(), 'receipts' => $receipts, 'by' => $request->user()->name]];
                 if ($booking->receivedCents() === (int) $booking->total_cents) {
-                    $booking->paid_at = now();
+                    $booking->paid_at = collect($booking->payments)->max('date');
                 }
-                $booking->history = [...($booking->history ?? []), ['action' => 'payment', 'by' => $request->user()->name, 'at' => now()->toIso8601String()]];
+                $booking->history = [...($booking->history ?? []), ['action' => 'payment', 'by' => $request->user()->name, 'role' => $request->user()->workflowRole(), 'at' => now()->toIso8601String()]];
                 $booking->save();
             });
         } catch (\Throwable $error) {
-            Storage::disk('local')->delete($path);
+            Storage::disk('local')->delete(array_column($receipts, 'path'));
             throw $error;
         }
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Payment recorded and balance updated.']);
@@ -377,8 +443,17 @@ class B2bController extends Controller
         Gate::authorize($partner ? 'partner.bookings.download_receipt' : 'b2b.collections.download_receipt');
         abort_if($partner && $booking->user_id !== $request->user()->id, 403);
         $row = collect($booking->payments ?? [])->firstWhere('id', $payment);
-        abort_unless($row && Storage::disk('local')->exists($row['receipt_path']), 404);
+        $file = $row ? ($this->paymentReceipts($row)[$request->integer('attachment')] ?? null) : null;
+        abort_unless($file && Storage::disk('local')->exists($file['path']), 404);
 
-        return Storage::disk('local')->download($row['receipt_path'], $row['receipt_name']);
+        return Storage::disk('local')->download($file['path'], $file['name']);
+    }
+
+    /** @return list<array{path: string, name: string}> */
+    private function paymentReceipts(array $payment): array
+    {
+        return $payment['receipts'] ?? (isset($payment['receipt_path'])
+            ? [['path' => $payment['receipt_path'], 'name' => $payment['receipt_name']]]
+            : []);
     }
 }

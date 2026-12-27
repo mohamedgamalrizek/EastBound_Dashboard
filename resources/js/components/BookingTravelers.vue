@@ -13,6 +13,7 @@ const props = defineProps<{
     adults: number;
     children: number;
     childMax?: number;
+    freeUnder?: number;
 }>();
 const rows = defineModel<Traveler[]>({ required: true });
 watch(
@@ -78,7 +79,11 @@ watch(
                                     :key="age"
                                     :value="age - 1"
                                 >
-                                    {{ age - 1 }} yrs
+                                    {{ age - 1 }} yrs{{
+                                        freeUnder && age - 1 < freeUnder
+                                            ? ' — free'
+                                            : ''
+                                    }}
                                 </option></select
                             ><span v-else>Adult</span>
                         </td>

@@ -16,6 +16,10 @@ import SeasonRates, {
 import FlowGuide from '@/components/FlowGuide.vue';
 import FlowDataTable from '@/components/FlowDataTable.vue';
 import FlowIcon from '@/components/FlowIcon.vue';
+import B2bSalesReview from '@/components/B2bSalesReview.vue';
+import B2bPartnerBookings from '@/components/B2bPartnerBookings.vue';
+import { b2bDate, daysUntil, seasonTone } from '@/lib/b2b';
+import { dateAfter } from '@/lib/tripProgram';
 import {
     packageMethod as savePackage,
     book,
@@ -23,6 +27,8 @@ import {
     partner as savePartner,
     destroyPartner,
     payment as recordPayment,
+    receipt,
+    packageVisibility,
 } from '@/routes/b2b';
 type Package = {
     rates: Rate[] | null;
@@ -49,7 +55,16 @@ type Booking = BookingDocumentData & {
     received_cents: number;
     remaining_cents: number;
     id: number;
-    user: { name: string };
+    user: {
+        id: number;
+        name: string;
+        team?: string | null;
+        payment_terms?: string;
+    };
+    owner?: { name: string } | null;
+    available_credit_cents?: number;
+    sales_approved_at?: string | null;
+    sales_approved_by?: string | null;
     snapshot: Package;
     total_cents: number;
     check_in: string;
@@ -83,6 +98,7 @@ const props = defineProps<{
     selectedBooking: number | null;
     view: string;
     partner: boolean;
+    today: string;
     packages: Package[];
     bookings: Booking[];
     partners: Partner[];
@@ -148,12 +164,11 @@ watch(
     () => props.selectedInvoice,
     (id) => (invoice.value = props.bookings.find((b) => b.id === id) || null),
 );
-const review = ref<number | null>(props.selectedBooking);
 const visiblePackages = computed(() =>
     props.packages.filter(
         (p) =>
             (language.value === 'All' || p.language === language.value) &&
-            `${p.title} ${p.destination}`
+            `${p.title} ${p.destination} ${p.program} ${(p.supplements ?? []).map((supplement) => supplement.name).join(' ')}`
                 .toLowerCase()
                 .includes(search.value.toLowerCase()),
     ),
@@ -162,7 +177,17 @@ const visibleBookings = computed(() =>
     props.bookings.filter((b) => tab.value === 'All' || b.status === tab.value),
 );
 const form = useForm({
-    rates: [] as Rate[],
+    rates: ['Low', 'Shoulder', 'High', 'Peak'].map((season, index): Rate => ({
+        season,
+        from: dateAfter(props.today, index * 91),
+        to: dateAfter(props.today, index * 91 + 90),
+        adult_cents: 0,
+        child_cents: 0,
+        single_cents: 0,
+        adult_cost_cents: 0,
+        child_cost_cents: 0,
+        single_cost_cents: 0,
+    })),
     supplements: [] as Supplement[],
     free_under: 2,
     child_max: 11,
@@ -222,6 +247,7 @@ const request = useForm({
 });
 const deletingPartner = ref<number | null>(null);
 const deletePartner = useForm({});
+const resetPartner = useForm({ id: 0, reset_password: true });
 const agency = useForm({
     payment_terms: 'Cash',
     credit_limit_cents: 0,
@@ -244,39 +270,71 @@ function editPartner(p: Partner) {
     agency.active = p.active;
     agency.password = '';
 }
-const action = useForm({
-    action: 'approve',
-    pay_due: '',
-    reason: '',
-    total_cents: 0,
-    cost_cents: 0,
-});
-function decide(b: Booking, kind: string) {
-    action.action = kind;
-    action.post(decision.url(b.id), {
-        preserveScroll: true,
-        onSuccess: () => {
-            review.value = null;
-            action.reset();
-        },
-    });
+const status = (b: Booking) => {
+    if (b.status === 'Rejected') return { label: 'Rejected', tone: 'red' };
+    if (b.status === 'Pending')
+        return { label: 'Pending approval', tone: 'amber' };
+    if (b.status === 'Reservation')
+        return { label: 'With Reservation', tone: 'purple' };
+    if (b.paid_at)
+        return { label: `Paid ${b2bDate(b.paid_at, true)}`, tone: 'green' };
+    if (b.received_cents)
+        return {
+            label: `Part paid · ${money(b.remaining_cents)} left`,
+            tone: 'blue',
+        };
+    return b.pay_due && b.pay_due < props.today
+        ? { label: 'Payment overdue', tone: 'red' }
+        : { label: 'Confirmed · unpaid', tone: 'blue' };
+};
+const collectionAgency = ref<number | ''>('');
+const agencies = computed(() => [
+    ...new Map(
+        props.bookings.map((booking) => [booking.user.id, booking.user.name]),
+    ).entries(),
+]);
+const collectionRows = computed(() =>
+    props.bookings
+        .filter(
+            (booking) =>
+                collectionAgency.value === '' ||
+                booking.user.id === collectionAgency.value,
+        )
+        .toSorted(
+            (a, b) =>
+                Number(!!a.paid_at) - Number(!!b.paid_at) ||
+                (a.pay_due ?? '').localeCompare(b.pay_due ?? ''),
+        ),
+);
+const partnerBookingRows = computed(() => props.bookings);
+function openPartnerDocument(
+    booking: BookingDocumentData,
+    mode: 'details' | 'invoice' | 'letter',
+) {
+    const row = props.bookings.find((item) => item.id === booking.id);
+    if (row) openDocument(row, mode);
 }
-const status = (b: Booking) =>
-    b.status === 'Reservation'
-        ? 'With Reservation'
-        : b.status === 'Rejected'
-          ? 'Not confirmed'
-          : b.status === 'Pending'
-            ? 'Pending approval'
-            : b.paid_at
-              ? 'Paid'
-              : b.pay_due && b.pay_due < new Date().toISOString().slice(0, 10)
-                ? 'Payment overdue'
-                : 'Approved';
+const upcomingSeasons = (p: Package) => [
+    ...new Set(
+        (p.rates ?? [])
+            .filter((rate) => rate.to >= props.today)
+            .map((rate) => rate.season),
+    ),
+];
+function adultFrom(p: Package): number | null {
+    const amounts = (p.rates ?? [])
+        .filter((rate) => rate.to >= props.today)
+        .map((rate) => rate.adult_cents);
+    return p.rates?.length
+        ? amounts.length
+            ? Math.min(...amounts)
+            : null
+        : p.adult_cents;
+}
 const collectionCards = computed(() => {
-    const today = new Date().toISOString().slice(0, 10);
-    const soon = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
-    const open = props.bookings.filter(
+    const today = props.today;
+    const soon = dateAfter(today, 7);
+    const open = collectionRows.value.filter(
         (b) => b.status === 'Approved' && !b.paid_at,
     );
     const total = (rows: Booking[]) =>
@@ -300,24 +358,31 @@ const collectionCards = computed(() => {
         ],
         [
             'Collected',
-            money(props.bookings.reduce((sum, b) => sum + b.received_cents, 0)),
+            money(
+                collectionRows.value.reduce(
+                    (sum, b) => sum + b.received_cents,
+                    0,
+                ),
+            ),
         ],
     ];
 });
-const collectBooking = ref<Booking | null>(null);
+const collectBookingId = ref<number | null>(null);
+const collectBooking = computed(() =>
+    props.bookings.find((booking) => booking.id === collectBookingId.value),
+);
 const paymentForm = useForm({
     amount_cents: 0,
-    date: new Date().toISOString().slice(0, 10),
+    date: props.today,
     method: 'Bank transfer',
     reference: '',
-    receipt: null as File | null,
+    receipts: [] as File[],
 });
 
-const minCheckIn = new Date(
-    Date.now() + page.props.system.booking_notice_days * 86400000,
-)
-    .toISOString()
-    .slice(0, 10);
+const minCheckIn = dateAfter(
+    props.today,
+    page.props.system.booking_notice_days,
+);
 const checkout = computed(() =>
     selected.value && request.check_in
         ? new Date(
@@ -336,29 +401,52 @@ const selectedRate = computed(() =>
           ? { ...selected.value, single_cents: 0 }
           : null,
 );
-const pricePreview = computed(() => {
-    const r = selectedRate.value,
-        p = selected.value;
-    if (!r || !p) return null;
-    const kids = p.rates?.length
+const priceLines = computed(() => {
+    const r = selectedRate.value;
+    const p = selected.value;
+    if (!r || !p) return [];
+    const adults = Number(request.adults);
+    const children = p.rates?.length
         ? request.travelers.filter(
               (t) => t.type === 'Child' && (t.age ?? 0) >= p.free_under,
           ).length
         : Number(request.children);
-    return (
-        Number(request.adults) * r.adult_cents +
-        kids * r.child_cents +
-        Number(request.singles) * r.single_cents +
-        (p.supplements || []).reduce(
-            (n, s, i) =>
-                n +
-                (s.mandatory || request.supplement_ids.includes(i)
-                    ? (Number(request.adults) + kids) * s.price_cents
-                    : 0),
-            0,
-        )
-    );
+    const infants = Number(request.children) - children;
+    const singles = Number(request.singles);
+    const lines = [
+        { label: `${adults} × adult`, amount: adults * r.adult_cents },
+    ];
+    if (children)
+        lines.push({
+            label: `${children} × child`,
+            amount: children * r.child_cents,
+        });
+    if (infants) lines.push({ label: `${infants} × infant — free`, amount: 0 });
+    if (singles)
+        lines.push({
+            label: `${singles} × single supplement`,
+            amount: singles * r.single_cents,
+        });
+    (p.supplements ?? []).forEach((item, i) => {
+        if (item.mandatory || request.supplement_ids.includes(i)) {
+            lines.push({
+                label: `${item.name} × ${adults + children}`,
+                amount: (adults + children) * item.price_cents,
+            });
+        }
+    });
+    return lines;
 });
+const pricePreview = computed(() =>
+    selectedRate.value
+        ? priceLines.value.reduce((sum, line) => sum + line.amount, 0)
+        : null,
+);
+function selectPackage(p: Package) {
+    request.resetAndClearErrors();
+    request.check_in = minCheckIn;
+    selected.value = p;
+}
 function sendBooking() {
     if (!selected.value) return;
     request
@@ -379,14 +467,15 @@ function sendBooking() {
 const toggle = useForm({});
 function togglePackage(p: Package) {
     toggle
-        .transform(() => ({ ...p, active: !p.active }))
-        .post(savePackage.url(), { preserveScroll: true });
+        .transform(() => ({ active: !p.active }))
+        .patch(packageVisibility.url(p.id), { preserveScroll: true });
 }
 </script>
 <template>
     <div>
         <Head :title="title" /><TailorMadeRequest
             v-if="tailorOpen"
+            :today="today"
             @close="tailorOpen = false"
         /><BookingDocument
             v-if="documentBooking"
@@ -394,121 +483,286 @@ function togglePackage(p: Package) {
             :mode="documentMode"
             @close="documentBooking = null"
         />
-        <section
+        <div
             v-if="collectBooking && can('b2b.collections.collect')"
-            class="flow-card"
+            class="b2b-overlay"
+            @click.self="collectBookingId = null"
         >
-            <h2>
-                Record payment — {{ collectBooking.invoice_code }}
-                <button class="flow-button" @click="collectBooking = null">
-                    Close
-                </button>
-            </h2>
-            <form
-                class="flow-body flow-form"
-                @submit.prevent="
-                    paymentForm.post(recordPayment.url(collectBooking.id), {
-                        preserveScroll: true,
-                        onSuccess: () => {
-                            collectBooking = null;
-                            paymentForm.reset();
-                        },
-                    })
-                "
+            <section
+                class="flow-card b2b-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Record a payment"
             >
-                <label
-                    >Amount paid ($)<input
-                        type="number"
-                        min="0.01"
-                        step="0.01"
-                        :max="collectBooking.remaining_cents / 100"
-                        :value="paymentForm.amount_cents / 100"
-                        @input="
-                            paymentForm.amount_cents = Math.round(
-                                Number(
-                                    ($event.target as HTMLInputElement).value,
-                                ) * 100,
+                <h2>
+                    Record a payment
+                    <button
+                        type="button"
+                        class="flow-button"
+                        @click="collectBookingId = null"
+                    >
+                        Close
+                    </button>
+                </h2>
+                <div class="flow-body">
+                    <p class="flow-muted">
+                        {{ collectBooking.invoice_code }} · B2B-{{
+                            collectBooking.id
+                        }}
+                        · {{ collectBooking.user.name }}
+                    </p>
+                    <div class="b2b-kpis payment-kpis">
+                        <div
+                            v-for="[label, value] in [
+                                ['Invoice total', collectBooking.total_cents],
+                                ['Paid so far', collectBooking.received_cents],
+                                ['Remaining', collectBooking.remaining_cents],
+                            ]"
+                            :key="label"
+                        >
+                            <small>{{ label }}</small
+                            ><strong>{{ money(Number(value)) }}</strong>
+                        </div>
+                    </div>
+                    <template v-if="collectBooking.payments?.length">
+                        <h3>Payments received</h3>
+                        <FlowDataTable
+                            :headers="[
+                                'Date',
+                                'Method',
+                                'Reference',
+                                'Amount',
+                                'Receipts',
+                            ]"
+                        >
+                            <tr
+                                v-for="entry in collectBooking.payments"
+                                :key="entry.id"
+                            >
+                                <td>{{ b2bDate(entry.date) }}</td>
+                                <td>{{ entry.method }}</td>
+                                <td>{{ entry.reference || '—' }}</td>
+                                <td>{{ money(entry.amount_cents) }}</td>
+                                <td>
+                                    <small
+                                        v-for="(
+                                            file, position
+                                        ) in entry.receipts"
+                                        :key="position"
+                                    >
+                                        <a
+                                            v-if="
+                                                can(
+                                                    'b2b.collections.download_receipt',
+                                                )
+                                            "
+                                            :href="
+                                                receipt.url(
+                                                    {
+                                                        booking:
+                                                            collectBooking.id,
+                                                        payment: entry.id,
+                                                    },
+                                                    {
+                                                        query: {
+                                                            attachment:
+                                                                position,
+                                                        },
+                                                    },
+                                                )
+                                            "
+                                            >{{ file.name }}</a
+                                        >
+                                        <span v-else>{{ file.name }}</span>
+                                    </small>
+                                </td>
+                            </tr>
+                        </FlowDataTable>
+                    </template>
+                    <p v-if="!collectBooking.remaining_cents" class="flow-info">
+                        Paid in full.
+                    </p>
+                    <form
+                        v-else
+                        @submit.prevent="
+                            paymentForm.post(
+                                recordPayment.url(collectBooking.id),
+                                {
+                                    preserveScroll: true,
+                                    onSuccess: () =>
+                                        paymentForm.resetAndClearErrors(),
+                                },
                             )
                         "
-                        required /></label
-                ><label
-                    >Date<input
-                        v-model="paymentForm.date"
-                        type="date"
-                        required /></label
-                ><label
-                    >Method<select v-model="paymentForm.method">
-                        <option>Bank transfer</option>
-                        <option>Cash</option>
-                        <option>Card</option>
-                        <option>Other</option>
-                    </select></label
-                ><label
-                    >Reference<input v-model="paymentForm.reference" /></label
-                ><label
-                    >Receipt screenshot<input
-                        type="file"
-                        accept=".pdf,.png,.jpg,.jpeg"
-                        required
-                        @change="
-                            paymentForm.receipt =
-                                ($event.target as HTMLInputElement)
-                                    .files?.[0] || null
-                        " /></label
-                ><button
-                    class="flow-button primary"
-                    :disabled="paymentForm.processing"
-                >
-                    Record payment
-                </button>
-                <p
-                    v-for="(e, k) in paymentForm.errors"
-                    :key="k"
-                    class="flow-error"
-                >
-                    {{ e }}
-                </p>
-            </form>
-        </section>
+                    >
+                        <h3>New payment</h3>
+                        <div class="flow-form">
+                            <label
+                                >Amount received now ($)<input
+                                    type="number"
+                                    min="0.01"
+                                    step="0.01"
+                                    required
+                                    :max="collectBooking.remaining_cents / 100"
+                                    :value="
+                                        paymentForm.amount_cents
+                                            ? paymentForm.amount_cents / 100
+                                            : ''
+                                    "
+                                    @input="
+                                        paymentForm.amount_cents = Math.round(
+                                            Number(
+                                                (
+                                                    $event.target as HTMLInputElement
+                                                ).value,
+                                            ) * 100,
+                                        )
+                                    "
+                            /></label>
+                            <label
+                                >Date received<input
+                                    v-model="paymentForm.date"
+                                    type="date"
+                                    :max="today"
+                                    required
+                            /></label>
+                            <label
+                                >Method<select v-model="paymentForm.method">
+                                    <option>Bank transfer</option>
+                                    <option>Cash</option>
+                                    <option>Card</option>
+                                    <option>Cheque</option>
+                                </select></label
+                            >
+                            <label
+                                >Reference (optional)<input
+                                    v-model="paymentForm.reference"
+                            /></label>
+                        </div>
+                        <label class="receipt-field"
+                            >Receipt / transfer screenshots — you can choose
+                            several files
+                            <input
+                                :key="collectBooking.payments?.length"
+                                type="file"
+                                accept=".pdf,.png,.jpg,.jpeg"
+                                multiple
+                                required
+                                @change="
+                                    paymentForm.receipts = Array.from(
+                                        ($event.target as HTMLInputElement)
+                                            .files ?? [],
+                                    )
+                                "
+                            />
+                        </label>
+                        <p
+                            v-for="(error, key) in paymentForm.errors"
+                            :key="key"
+                            class="flow-error"
+                            role="alert"
+                        >
+                            {{ error }}
+                        </p>
+                        <div class="collection-actions">
+                            <span class="flow-muted"
+                                >Remaining after this payment:
+                                {{
+                                    money(
+                                        Math.max(
+                                            0,
+                                            collectBooking.remaining_cents -
+                                                paymentForm.amount_cents,
+                                        ),
+                                    )
+                                }}</span
+                            >
+                            <button
+                                type="submit"
+                                class="flow-button b2b-success"
+                                :disabled="paymentForm.processing"
+                            >
+                                Save payment
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </section>
+        </div>
         <div class="no-print">
-            <p class="flow-muted">
+            <p v-if="!partner" class="flow-muted">
                 Dashboard /
                 {{ view === 'collections' ? 'Accounting' : 'B2B' }} /
                 {{ title }}
             </p>
             <div class="sales-heading">
-                <h1>{{ title }}</h1>
-                <button
-                    v-if="partner && can('partner.packages.create_request')"
-                    class="flow-button primary"
-                    @click="tailorOpen = true"
-                >
-                    Tailor-made request
-                </button>
-                <FlowGuide v-if="view !== 'packages'" />
-                <select
-                    v-if="view === 'packages'"
-                    v-model="language"
-                    style="width: auto"
-                >
-                    <option value="All">All languages</option>
-                    <option>English</option>
-                    <option>Spanish</option>
-                    <option>Italian</option>
-                    <option>French</option>
-                </select>
+                <div>
+                    <h1>
+                        {{ title
+                        }}<template
+                            v-if="view === 'collections' && collectionAgency"
+                        >
+                            —
+                            {{
+                                agencies.find(
+                                    ([id]) => id === collectionAgency,
+                                )?.[1]
+                            }}</template
+                        >
+                    </h1>
+                    <p v-if="partner && view === 'packages'" class="flow-muted">
+                        Welcome, {{ page.props.auth.user.name }}. Pick a
+                        package, choose the check-in date and the number of
+                        travelers, and send your booking. Need something
+                        different? Send a tailor-made request.
+                    </p>
+                </div>
+                <div class="b2b-heading-actions">
+                    <button
+                        v-if="partner && can('partner.packages.create_request')"
+                        class="flow-button primary"
+                        @click="tailorOpen = true"
+                    >
+                        ✦ Tailor-made request
+                    </button>
+                    <select
+                        v-if="view === 'collections'"
+                        v-model="collectionAgency"
+                        aria-label="Filter by agency"
+                        style="width: auto"
+                    >
+                        <option value="">All partners</option>
+                        <option
+                            v-for="[id, agency] in agencies"
+                            :key="id"
+                            :value="id"
+                        >
+                            {{ agency }}
+                        </option>
+                    </select>
+                    <FlowGuide v-if="!partner" workflow="b2b" />
+                    <select
+                        v-if="view === 'packages' && !partner"
+                        v-model="language"
+                        style="width: auto"
+                    >
+                        <option value="All">All languages</option>
+                        <option>English</option>
+                        <option>Spanish</option>
+                        <option>Italian</option>
+                        <option>French</option>
+                    </select>
+                </div>
             </div>
-            <div class="flow-info">
+            <div v-if="!partner" class="flow-info">
                 {{
-                    partner
-                        ? 'Browse our packages and track your agency bookings.'
-                        : view === 'packages'
-                          ? 'The packages partners see in their portal, grouped by language. Prices per adult and per child are what partners pay; our cost is internal.'
-                          : view === 'collections'
-                            ? 'Every B2B booking that Sales B2B approves lands here with its invoice and the deadline for receiving the money. Click ✓ Received when the agency’s transfer arrives.'
-                            : view === 'partners'
-                              ? 'Each partner agency gets its own account and sees only its own bookings.'
-                              : 'Review booking requests from partner agencies and set their payment deadlines.'
+                    view === 'packages'
+                        ? 'Each package has a rate per season (Low, Shoulder, High, Peak), a single supplement, a child rate with a free age for infants, and optional or mandatory supplements. Selling prices are what partners pay; cost columns are what it costs us and stay internal.'
+                        : view === 'collections'
+                          ? 'Every B2B booking confirmed by Sales and Reservation lands here with its invoice and the deadline for receiving the money. Click Record payment when money arrives to record an installment and attach the receipts.'
+                          : view === 'partners'
+                            ? 'Each partner agency gets its own username and password and pays in Cash or on Credit up to a limit. Available shows the credit left after its open bookings.'
+                            : 'Booking requests from partner agencies land here. Approve to confirm the price and set the payment deadline — the booking then goes to Reservation to check availability. Once Reservation confirms, the partner gets its confirmation letter and Accounting gets the invoice.'
                 }}
             </div>
             <section
@@ -557,86 +811,99 @@ function togglePackage(p: Package) {
                         <label
                             >Title (in the package language)<input
                                 v-model="form.title"
-                                required /></label
-                        ><label
+                                required
+                        /></label>
+                        <label
                             >Language<select v-model="form.language">
                                 <option>English</option>
                                 <option>Spanish</option>
                                 <option>Italian</option>
                                 <option>French</option>
                             </select></label
-                        ><DestinationPicker
+                        >
+                        <DestinationPicker
                             v-model="form.destination"
-                            style="grid-column: 1/-1"
-                        /><label
+                            style="grid-column: 1 / -1"
+                        />
+                        <label
                             >Days<input
-                                v-model="form.days"
+                                v-model.number="form.days"
                                 type="number"
-                                min="1" /></label
-                        ><label
+                                min="1"
+                                required
+                        /></label>
+                        <label
                             >Nights<input
-                                v-model="form.nights"
-                                type="number"
-                                min="0" /></label
-                        ><label v-for="[key, label] in priceFields" :key="key"
-                            >{{ label
-                            }}<input
+                                v-model.number="form.nights"
                                 type="number"
                                 min="0"
-                                step="0.01"
-                                :value="form[key] / 100"
-                                @input="
-                                    form[key] = Math.round(
-                                        Number(
-                                            ($event.target as HTMLInputElement)
-                                                .value,
-                                        ) * 100,
-                                    )
-                                " /></label
-                        ><label
-                            >Highlights (comma separated)<input
-                                v-model="form.highlights" /></label
-                        ><label
-                            >Program — one day per line<textarea
-                                v-model="form.program"
-                                rows="5"
                                 required
-                            /></label
-                        ><label
-                            >Included<textarea
-                                v-model="form.included"
-                                rows="5"
-                            /></label
-                        ><label
-                            >Visible to partners<select v-model="form.active">
-                                <option :value="true">Visible</option>
-                                <option :value="false">Hidden</option>
-                            </select></label
-                        >
-                    </div>
-                    <div class="flow-form">
+                        /></label>
                         <label
                             >Infants (free) — under age<input
                                 v-model.number="form.free_under"
                                 type="number"
                                 min="0"
-                                max="17" /></label
-                        ><label
+                                max="17"
+                        /></label>
+                        <label
                             >Children — up to age<input
                                 v-model.number="form.child_max"
                                 type="number"
                                 min="1"
-                                max="17" /></label
-                        ><label
+                                max="17"
+                        /></label>
+                        <label
                             >Adults — from age<output>{{
                                 Number(form.child_max) + 1
                             }}</output></label
                         >
+                        <template v-if="!form.rates.length">
+                            <label
+                                v-for="[key, label] in priceFields"
+                                :key="key"
+                                >{{ label }}
+                                <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    :value="form[key] / 100"
+                                    @input="
+                                        form[key] = Math.round(
+                                            Number(
+                                                (
+                                                    $event.target as HTMLInputElement
+                                                ).value,
+                                            ) * 100,
+                                        )
+                                    "
+                                />
+                            </label>
+                        </template>
                     </div>
                     <SeasonRates
                         v-model:rates="form.rates"
                         v-model:supplements="form.supplements"
                     />
+                    <div class="package-writing">
+                        <label
+                            >Program — one day per line<textarea
+                                v-model="form.program"
+                                rows="5"
+                                required
+                            />
+                        </label>
+                        <label
+                            >Included<textarea
+                                v-model="form.included"
+                                rows="5"
+                            />
+                        </label>
+                    </div>
+                    <label class="booking-supplement"
+                        ><input v-model="form.active" type="checkbox" /> Visible
+                        to partners</label
+                    >
                     <p
                         v-for="(error, key) in form.errors"
                         :key="key"
@@ -670,9 +937,10 @@ function togglePackage(p: Package) {
                         'Package',
                         'Language',
                         'Length',
-                        'Adult',
-                        'Child',
-                        'Margin / adult',
+                        'Seasons',
+                        'Adult from',
+                        'Kids',
+                        'Supplements',
                         'Bookings',
                         'Partners see it',
                         '',
@@ -689,18 +957,36 @@ function togglePackage(p: Package) {
                             <span class="sales-badge">{{ p.language }}</span>
                         </td>
                         <td>{{ p.days }}D / {{ p.nights }}N</td>
-                        <td>{{ money(p.adult_cents) }}</td>
-                        <td>{{ money(p.child_cents) }}</td>
+                        <td>
+                            <span
+                                v-for="season in [
+                                    ...new Set(
+                                        p.rates?.map((rate) => rate.season) ??
+                                            [],
+                                    ),
+                                ]"
+                                :key="season"
+                                class="sales-badge"
+                                :class="'stage-' + seasonTone[season]"
+                                >{{ season }}</span
+                            >
+                        </td>
+                        <td>
+                            <b>{{
+                                adultFrom(p) === null
+                                    ? '—'
+                                    : money(adultFrom(p)!)
+                            }}</b>
+                        </td>
+                        <td>
+                            free under {{ p.free_under }} · child ≤
+                            {{ p.child_max }}
+                        </td>
                         <td>
                             {{
-                                p.adult_cents
-                                    ? (
-                                          ((p.adult_cents -
-                                              (p.adult_cost_cents || 0)) /
-                                              p.adult_cents) *
-                                          100
-                                      ).toFixed(0) + '%'
-                                    : '—'
+                                p.supplements
+                                    ?.map((item) => item.name)
+                                    .join(', ') || '—'
                             }}
                         </td>
                         <td>{{ p.bookings_count }}</td>
@@ -728,78 +1014,109 @@ function togglePackage(p: Package) {
                     </tr></FlowDataTable
                 >
             </section>
-            <div v-if="view === 'packages' && partner">
-                <input
-                    v-model="search"
-                    placeholder="Search packages…"
-                    style="margin-bottom: 16px"
-                />
-                <div class="b2b-grid">
-                    <section
-                        v-for="p in visiblePackages"
-                        :key="p.id"
-                        class="flow-card"
-                    >
-                        <div class="b2b-banner">
-                            <FlowIcon name="map" :size="36" /><span>{{
-                                p.destination
-                            }}</span>
-                        </div>
-                        <div class="flow-body">
-                            <span class="sales-badge"
-                                >{{ p.language }} · {{ p.days }}D /
-                                {{ p.nights }}N</span
+            <B2bPartnerBookings
+                v-if="partner"
+                :bookings="partnerBookingRows"
+                :today="today"
+                @open="openPartnerDocument"
+            >
+                <template v-if="view === 'packages'">
+                    <section class="flow-card">
+                        <div class="flow-body portal-filter">
+                            <button
+                                v-for="option in [
+                                    'All',
+                                    'English',
+                                    'Spanish',
+                                    'Italian',
+                                    'French',
+                                ]"
+                                :key="option"
+                                type="button"
+                                class="flow-button"
+                                :class="{ primary: language === option }"
+                                :aria-pressed="language === option"
+                                @click="language = option"
                             >
-                            <h2 style="padding-left: 0">{{ p.title }}</h2>
-                            <p class="flow-muted">{{ p.highlights }}</p>
-                            <p style="margin-top: 12px">
-                                <b>{{ money(p.adult_cents) }}</b> / adult ·
-                                {{ money(p.child_cents) }} / child
-                            </p>
-                            <p
-                                v-if="
-                                    !partner && can('b2b.packages.view_costs')
-                                "
-                                class="flow-muted"
-                            >
-                                PKG-{{ p.id }} ·
-                                {{ p.active ? 'Visible' : 'Hidden' }} · Margin /
-                                adult:
                                 {{
-                                    (
-                                        ((p.adult_cents -
-                                            (p.adult_cost_cents || 0)) /
-                                            p.adult_cents) *
-                                        100
-                                    ).toFixed(1)
-                                }}%
-                            </p>
-                            <div class="sales-actions">
-                                <button
-                                    class="flow-button primary"
-                                    @click="selected = p"
-                                >
-                                    View &amp; book</button
-                                ><button
-                                    v-if="can('b2b.packages.update')"
-                                    class="flow-button"
-                                    @click="edit(p)"
-                                >
-                                    Edit
-                                </button>
-                            </div>
+                                    option === 'All' ? 'All languages' : option
+                                }}
+                            </button>
+                            <input
+                                v-model="search"
+                                placeholder="Search destination, city or supplement…"
+                                aria-label="Search packages"
+                            />
                         </div>
                     </section>
-                </div>
-                <p v-if="!visiblePackages.length" class="flow-empty">
-                    No packages found.
-                </p>
-            </div>
-            <div v-if="view === 'partners' && credentials" class="flow-info">
-                Login for <b>{{ credentials.username }}</b> — password:
-                <b>{{ credentials.password }}</b>. Copy these credentials now;
-                this password is shown once.
-            </div>
+                    <div class="b2b-grid">
+                        <section
+                            v-for="p in visiblePackages"
+                            :key="p.id"
+                            class="flow-card portal-package"
+                        >
+                            <header
+                                class="b2b-banner"
+                                :class="{
+                                    jordan: p.destination === 'Jordan',
+                                    egypt: p.destination === 'Egypt',
+                                }"
+                            >
+                                <div>
+                                    {{ p.destination }} · {{ p.days }} days /
+                                    {{ p.nights }} nights
+                                </div>
+                                <b>{{ p.title }}</b
+                                ><span class="sales-badge">{{
+                                    p.language
+                                }}</span>
+                            </header>
+                            <div class="flow-body package-content">
+                                <div v-if="p.supplements?.length">
+                                    <small>Supplements</small>
+                                    <span
+                                        v-for="item in p.supplements"
+                                        :key="item.name"
+                                        class="package-chip"
+                                        >{{ item.name }} +{{
+                                            money(item.price_cents)
+                                        }}</span
+                                    >
+                                </div>
+                                <small v-else>No supplements</small>
+                                <small
+                                    >{{
+                                        upcomingSeasons(p).join(' · ') || '—'
+                                    }}
+                                    seasons · under {{ p.free_under }} free ·
+                                    child up to {{ p.child_max }}</small
+                                >
+                                <div class="package-footer">
+                                    <div>
+                                        <small>per adult from</small
+                                        ><b>{{
+                                            adultFrom(p) === null
+                                                ? '—'
+                                                : money(adultFrom(p)!)
+                                        }}</b
+                                        ><small>depends on the season</small>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        class="flow-button primary"
+                                        @click="selectPackage(p)"
+                                    >
+                                        View &amp; book
+                                    </button>
+                                </div>
+                            </div>
+                        </section>
+                    </div>
+                    <p v-if="!visiblePackages.length" class="flow-empty">
+                        No packages found.
+                    </p>
+                </template>
+            </B2bPartnerBookings>
             <p
                 v-for="(e, k) in deletePartner.errors"
                 :key="k"
@@ -815,6 +1132,13 @@ function togglePackage(p: Package) {
                             : 'Add a partner agency'
                     }}
                 </h2>
+                <div v-if="credentials" class="flow-body">
+                    <p class="flow-info">
+                        <b>Partner credentials</b><br />
+                        Username: <b>{{ credentials.username }}</b><br />
+                        Temporary password: <b>{{ credentials.password }}</b>
+                    </p>
+                </div>
                 <form
                     v-if="
                         agency.id
@@ -955,7 +1279,21 @@ function togglePackage(p: Package) {
                                         v-if="can('b2b.partners.update')"
                                         @click="editPartner(p)"
                                     >
-                                        Edit / reset password</button
+                                        Edit</button
+                                    ><button
+                                        v-if="can('b2b.partners.update')"
+                                        type="button"
+                                        class="flow-button"
+                                        :disabled="resetPartner.processing"
+                                        @click="
+                                            resetPartner.id = p.id;
+                                            resetPartner.post(
+                                                savePartner.url(),
+                                                { preserveScroll: true },
+                                            );
+                                        "
+                                    >
+                                        Reset password</button
                                     ><button
                                         v-if="can('b2b.partners.update')"
                                         class="flow-button"
@@ -1021,266 +1359,265 @@ function togglePackage(p: Package) {
                     <strong style="font-size: 26px">{{ value }}</strong>
                 </div>
             </div>
-            <section
-                v-if="
-                    ['bookings', 'collections'].includes(view) ||
-                    (partner && view === 'packages')
-                "
-                class="flow-card"
-            >
-                <h2>
-                    <FlowIcon name="check" />{{ title
-                    }}<span class="hint">{{ bookings.length }} bookings</span>
-                </h2>
-                <div v-if="view === 'bookings'" class="flow-body sales-actions">
+            <template v-if="view === 'bookings' && !partner">
+                <div class="booking-filters">
                     <button
                         v-for="value in [
                             'Pending',
+                            'Reservation',
                             'Approved',
                             'Rejected',
                             'All',
                         ]"
                         :key="value"
-                        class="flow-button"
+                        class="flow-button small-button"
                         :class="{ primary: tab === value }"
+                        type="button"
                         @click="tab = value"
                     >
-                        {{ value }}
+                        {{
+                            value === 'Reservation'
+                                ? 'With Reservation'
+                                : value === 'Approved'
+                                  ? 'Confirmed'
+                                  : value
+                        }}
                         {{
                             value === 'All'
                                 ? ''
-                                : ' (' +
+                                : '(' +
                                   bookings.filter((b) => b.status === value)
                                       .length +
                                   ')'
                         }}
                     </button>
                 </div>
+                <section class="flow-card">
+                    <FlowDataTable
+                        :headers="[
+                            'Ref',
+                            'Agency',
+                            'Package',
+                            'Check-in',
+                            'Travelers',
+                            'Total',
+                            'Requested',
+                            'Status',
+                            tab === 'Pending'
+                                ? 'Price (tailor-made) · payment deadline · action'
+                                : 'Details',
+                        ]"
+                        :empty="!visibleBookings.length"
+                        message="No bookings yet."
+                    >
+                        <tr v-for="b in visibleBookings" :key="b.id">
+                            <td>
+                                <b>B2B-{{ b.id }}</b
+                                ><small
+                                    >owner: {{ b.owner?.name || '—' }}</small
+                                >
+                            </td>
+                            <td>
+                                <b>{{ b.user.name }}</b
+                                ><small>{{ b.user.team }}</small>
+                                <span
+                                    class="sales-badge"
+                                    :class="
+                                        b.user.payment_terms === 'Credit'
+                                            ? 'stage-blue'
+                                            : 'stage-gray'
+                                    "
+                                    >{{ b.user.payment_terms || 'Cash' }}</span
+                                >
+                                <small v-if="b.user.payment_terms === 'Credit'"
+                                    >{{
+                                        money(b.available_credit_cents ?? 0)
+                                    }}
+                                    left</small
+                                >
+                            </td>
+                            <td>
+                                {{ b.snapshot.title }}
+                                <span
+                                    v-if="b.tailor_made"
+                                    class="sales-badge stage-purple"
+                                    >Tailor-made</span
+                                >
+                                <small
+                                    >{{
+                                        b.tailor_made
+                                            ? b.snapshot.destination
+                                            : b.snapshot.language
+                                    }}
+                                    · {{ b.snapshot.nights }} nights</small
+                                >
+                            </td>
+                            <td>
+                                {{ b2bDate(b.check_in)
+                                }}<small
+                                    >in
+                                    {{ daysUntil(b.check_in, today) }}
+                                    days</small
+                                >
+                            </td>
+                            <td>
+                                {{ b.adults }} ad<template v-if="b.children">
+                                    · {{ b.children }} ch</template
+                                >
+                                <small>{{ b.nationality }}</small
+                                ><small v-if="b.notes">“{{ b.notes }}”</small>
+                                <button
+                                    type="button"
+                                    class="text-action"
+                                    @click="openDocument(b)"
+                                >
+                                    Travelers &amp; price
+                                </button>
+                            </td>
+                            <td>
+                                <b>{{
+                                    b.tailor_made && b.status === 'Pending'
+                                        ? 'To price'
+                                        : money(b.total_cents)
+                                }}</b>
+                            </td>
+                            <td>{{ b2bDate(b.created_at) }}</td>
+                            <td>
+                                <span
+                                    class="sales-badge"
+                                    :class="'stage-' + status(b).tone"
+                                    >{{ status(b).label }}</span
+                                >
+                            </td>
+                            <td>
+                                <B2bSalesReview
+                                    v-if="b.status === 'Pending'"
+                                    :booking-id="b.id"
+                                    :check-in="b.check_in"
+                                    :today="today"
+                                    :tailor-made="!!b.tailor_made"
+                                />
+                                <template
+                                    v-else-if="b.status === 'Reservation'"
+                                >
+                                    Sales ok
+                                    {{ b2bDate(b.sales_approved_at, true) }} by
+                                    {{ b.sales_approved_by || '—' }}
+                                    <small
+                                        >Waiting for Reservation · due
+                                        {{ b2bDate(b.pay_due) }}</small
+                                    >
+                                </template>
+                                <template v-else-if="b.status === 'Approved'">
+                                    <small
+                                        >{{ b.invoice_code }} · due
+                                        {{ b2bDate(b.pay_due) }}</small
+                                    >
+                                    <button
+                                        type="button"
+                                        class="flow-button small-button"
+                                        @click="openDocument(b, 'invoice')"
+                                    >
+                                        Invoice
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="flow-button small-button"
+                                        @click="openDocument(b, 'letter')"
+                                    >
+                                        Letter (PDF)
+                                    </button>
+                                </template>
+                                <small v-else>{{ b.reason }}</small>
+                            </td>
+                        </tr>
+                    </FlowDataTable>
+                </section>
+            </template>
+            <section v-if="view === 'collections'" class="flow-card">
                 <FlowDataTable
-                    v-if="view === 'collections'"
                     :headers="[
                         'Invoice',
                         'Agency',
                         'Booking',
                         'Check-in',
-                        'Amount',
+                        'Total',
+                        'Paid',
+                        'Remaining',
                         'Deadline',
                         'Status',
                         '',
                     ]"
-                    :empty="!bookings.length"
+                    :empty="!collectionRows.length"
                     message="No approved B2B bookings yet."
-                    ><tr v-for="b in bookings" :key="b.id">
+                >
+                    <tr v-for="b in collectionRows" :key="b.id">
                         <td>
-                            <b>{{ b.invoice_code }}</b
-                            ><small>{{ b.approved_at?.slice(0, 10) }}</small>
+                            <b class="text-action">{{ b.invoice_code }}</b
+                            ><small>{{ b2bDate(b.approved_at) }}</small>
                         </td>
                         <td><b>{{ b.user.name }}</b></td>
                         <td>
                             B2B-{{ b.id
                             }}<small
-                                >{{ b.snapshot.title }} · {{ b.adults }} ad ·
-                                {{ b.children }} ch</small
+                                >{{ b.snapshot.title }} ·
+                                {{ b.adults }} ad<template v-if="b.children">
+                                    · {{ b.children }} ch</template
+                                ></small
                             >
                         </td>
-                        <td>{{ b.check_in }}</td>
-                        <td><b>{{ money(b.total_cents) }}</b></td>
-                        <td>{{ b.pay_due }}</td>
-                        <td>
-                            <span class="sales-badge">{{ status(b) }}</span>
+                        <td>{{ b2bDate(b.check_in) }}</td>
+                        <td>{{ money(b.total_cents) }}</td>
+                        <td class="paid-amount">
+                            {{ b.received_cents ? money(b.received_cents) : '—'
+                            }}<small v-if="b.payments?.length"
+                                >{{ b.payments.length }} payment(s)</small
+                            >
                         </td>
                         <td>
+                            <b>{{
+                                b.paid_at ? '—' : money(b.remaining_cents)
+                            }}</b>
+                        </td>
+                        <td>
+                            {{ b2bDate(b.pay_due)
+                            }}<small v-if="b.pay_due && !b.paid_at">{{
+                                daysUntil(b.pay_due, today) < 0
+                                    ? Math.abs(daysUntil(b.pay_due, today)) +
+                                      ' days overdue'
+                                    : daysUntil(b.pay_due, today) + ' days left'
+                            }}</small>
+                        </td>
+                        <td>
+                            <span
+                                class="sales-badge"
+                                :class="'stage-' + status(b).tone"
+                                >{{ status(b).label }}</span
+                            >
+                        </td>
+                        <td class="collection-buttons">
                             <button
-                                v-if="
-                                    can('b2b.collections.collect') && !b.paid_at
-                                "
-                                class="flow-button primary"
-                                :disabled="action.processing"
-                                @click="
-                                    collectBooking = b;
-                                    paymentForm.amount_cents =
-                                        b.remaining_cents;
-                                "
-                            >
-                                ✓ Received
-                            </button> <button
-                                class="flow-button"
+                                type="button"
+                                class="flow-button small-button"
                                 @click="openDocument(b, 'invoice')"
                             >
                                 Invoice
                             </button>
+                            <button
+                                v-if="can('b2b.collections.collect')"
+                                type="button"
+                                class="flow-button small-button"
+                                :class="{ primary: !b.paid_at }"
+                                @click="
+                                    paymentForm.resetAndClearErrors();
+                                    collectBookingId = b.id;
+                                "
+                            >
+                                {{ b.paid_at ? 'Payments' : 'Record payment' }}
+                            </button>
                         </td>
-                    </tr></FlowDataTable
-                >
-                <div v-else class="flow-scroll">
-                    <table class="flow-table">
-                        <thead>
-                            <tr>
-                                <th>Ref</th>
-                                <th>Agency</th>
-                                <th>Package</th>
-                                <th>Check-in</th>
-                                <th>Travelers</th>
-                                <th>Total</th>
-                                <th>Requested</th>
-                                <th>Status</th>
-                                <th></th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr v-for="b in visibleBookings" :key="b.id">
-                                <td>
-                                    B2B-{{ b.id }}
-                                    <p>{{ b.invoice_code }}</p>
-                                    <button
-                                        class="flow-button"
-                                        @click="openDocument(b)"
-                                    >
-                                        Details</button
-                                    ><button
-                                        v-if="b.status === 'Approved'"
-                                        class="flow-button"
-                                        @click="openDocument(b, 'letter')"
-                                    >
-                                        Letter (PDF)
-                                    </button>
-                                </td>
-                                <td>{{ b.user.name }}</td>
-                                <td>
-                                    {{ b.snapshot.title }}
-                                    <p class="flow-muted">
-                                        {{ b.snapshot.language }}
-                                    </p>
-                                </td>
-                                <td>{{ b.check_in }}</td>
-                                <td>
-                                    {{ b.adults }} ad · {{ b.children }} ch
-                                    <p class="flow-muted">
-                                        {{ b.nationality }}
-                                    </p>
-                                    <p>{{ b.notes }}</p>
-                                </td>
-                                <td>
-                                    {{
-                                        b.tailor_made && b.status === 'Pending'
-                                            ? 'To be priced'
-                                            : money(b.total_cents)
-                                    }}<small v-if="b.invoice_code"
-                                        >Paid {{ money(b.received_cents) }} ·
-                                        {{ money(b.remaining_cents) }}
-                                        left</small
-                                    >
-                                </td>
-                                <td>{{ b.created_at?.slice(0, 10) || '—' }}</td>
-                                <td>
-                                    <span class="sales-badge">{{
-                                        status(b)
-                                    }}</span>
-                                    <p>{{ b.reason }}</p>
-                                    <div
-                                        v-if="
-                                            partner && b.status !== 'Rejected'
-                                        "
-                                        class="b2b-tracker"
-                                    >
-                                        <span
-                                            v-for="(step, i) in [
-                                                'Request sent',
-                                                'Confirmed by FLOW',
-                                                'Payment',
-                                                'Paid',
-                                            ]"
-                                            :key="step"
-                                            :style="{
-                                                color:
-                                                    b.paid_at ||
-                                                    i <
-                                                        (b.status === 'Pending'
-                                                            ? 1
-                                                            : 3)
-                                                        ? '#166534'
-                                                        : '#6b7280',
-                                            }"
-                                            >{{ i + 1 }}. {{ step }}</span
-                                        >
-                                    </div>
-                                </td>
-                                <td>
-                                    <button
-                                        v-if="
-                                            (can('b2b.bookings.approve') ||
-                                                can('b2b.bookings.reject')) &&
-                                            b.status === 'Pending'
-                                        "
-                                        class="flow-button"
-                                        @click="review = b.id"
-                                    >
-                                        Review</button
-                                    ><button
-                                        v-if="
-                                            can('b2b.collections.collect') &&
-                                            b.status === 'Approved' &&
-                                            !b.paid_at
-                                        "
-                                        class="flow-button primary"
-                                        :disabled="action.processing"
-                                        @click="
-                                            collectBooking = b;
-                                            paymentForm.amount_cents =
-                                                b.remaining_cents;
-                                        "
-                                    >
-                                        ✓ Received</button
-                                    ><button
-                                        v-if="b.invoice_code"
-                                        class="flow-button"
-                                        @click="openDocument(b, 'invoice')"
-                                    >
-                                        Invoice
-                                    </button>
-                                    <div v-if="review === b.id">
-                                        <label
-                                            >Payment deadline<input
-                                                type="date"
-                                                v-model="
-                                                    action.pay_due
-                                                " /></label
-                                        ><textarea
-                                            v-model="action.reason"
-                                            placeholder="Reason for rejection"
-                                        /><button
-                                            v-if="can('b2b.bookings.approve')"
-                                            class="flow-button primary"
-                                            :disabled="action.processing"
-                                            @click="decide(b, 'approve')"
-                                        >
-                                            Approve</button
-                                        ><button
-                                            v-if="can('b2b.bookings.reject')"
-                                            class="flow-button"
-                                            :disabled="action.processing"
-                                            @click="decide(b, 'reject')"
-                                        >
-                                            Reject
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-                            <tr v-if="!visibleBookings.length">
-                                <td colspan="9" class="flow-empty">
-                                    No bookings yet.
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-                <p
-                    v-for="(error, key) in action.errors"
-                    :key="key"
-                    class="flow-error"
-                >
-                    {{ error }}
-                </p>
+                    </tr>
+                </FlowDataTable>
             </section>
             <div
                 v-if="selected"
@@ -1310,70 +1647,153 @@ function togglePackage(p: Package) {
                             {{ selected.nights }} nights
                         </p>
                         <h3>Program</h3>
-                        <p style="white-space: pre-line">
-                            {{ selected.program }}
-                        </p>
+                        <ol class="package-program">
+                            <li
+                                v-for="(day, position) in selected.program
+                                    .split('\n')
+                                    .filter(Boolean)"
+                                :key="position"
+                            >
+                                {{ day }}
+                            </li>
+                        </ol>
                         <h3>Included</h3>
                         <p style="white-space: pre-line">
-                            {{ selected.included }}
+                            {{ selected.included || '—' }}
                         </p>
                         <form v-if="partner" @submit.prevent="sendBooking">
+                            <h3>Season rates (per person)</h3>
+                            <FlowDataTable
+                                v-if="selected.rates?.length"
+                                :headers="[
+                                    'Season',
+                                    'Dates',
+                                    'Adult',
+                                    'Child ' +
+                                        selected.free_under +
+                                        '–' +
+                                        selected.child_max,
+                                    'Single supplement',
+                                ]"
+                            >
+                                <tr
+                                    v-for="(
+                                        rate, position
+                                    ) in selected.rates.filter(
+                                        (rate) => rate.to >= today,
+                                    )"
+                                    :key="position"
+                                    :class="{
+                                        'active-season': selectedRate === rate,
+                                    }"
+                                >
+                                    <td>
+                                        <span
+                                            class="sales-badge"
+                                            :class="
+                                                'stage-' +
+                                                seasonTone[rate.season]
+                                            "
+                                            >{{ rate.season }}</span
+                                        >
+                                    </td>
+                                    <td>
+                                        {{ b2bDate(rate.from, true) }} →
+                                        {{ b2bDate(rate.to) }}
+                                    </td>
+                                    <td>{{ money(rate.adult_cents) }}</td>
+                                    <td>{{ money(rate.child_cents) }}</td>
+                                    <td>{{ money(rate.single_cents) }}</td>
+                                </tr>
+                            </FlowDataTable>
+                            <p v-else class="flow-muted">
+                                {{ money(selected.adult_cents) }} / adult ·
+                                {{ money(selected.child_cents) }} / child
+                            </p>
+                            <h3 v-if="selected.supplements?.length">
+                                Supplements
+                            </h3>
+                            <label
+                                v-for="(item, i) in selected.supplements"
+                                :key="i"
+                                class="booking-supplement"
+                            >
+                                <input
+                                    :checked="
+                                        item.mandatory ||
+                                        request.supplement_ids.includes(i)
+                                    "
+                                    type="checkbox"
+                                    :disabled="item.mandatory"
+                                    @change="
+                                        request.supplement_ids = (
+                                            $event.target as HTMLInputElement
+                                        ).checked
+                                            ? [...request.supplement_ids, i]
+                                            : request.supplement_ids.filter(
+                                                  (id) => id !== i,
+                                              )
+                                    "
+                                />
+                                {{ item.name }} —
+                                <b>{{ money(item.price_cents) }}</b> per person
+                                <span
+                                    v-if="item.mandatory"
+                                    class="sales-badge stage-gray"
+                                    >Mandatory</span
+                                >
+                            </label>
+                            <h3>Book this package</h3>
                             <div class="flow-form">
                                 <label
                                     >Check-in<input
                                         :min="minCheckIn"
                                         type="date"
                                         v-model="request.check_in"
-                                        required /></label
-                                ><label
-                                    >Adults<input
+                                        required
+                                /></label>
+                                <label
+                                    >Check-out<output>{{
+                                        b2bDate(checkout)
+                                    }}</output></label
+                                >
+                                <label
+                                    >Adults ({{
+                                        Number(selected.child_max) + 1
+                                    }}+)<input
                                         type="number"
                                         min="1"
-                                        v-model="request.adults" /></label
-                                ><label
-                                    >Children<input
+                                        max="40"
+                                        v-model.number="request.adults"
+                                        required
+                                /></label>
+                                <label
+                                    >Children (0–{{ selected.child_max }})<input
                                         type="number"
                                         min="0"
-                                        v-model="request.children" /></label
-                                ><label
-                                    >Check-out<output>{{
-                                        checkout
-                                    }}</output></label
-                                ><label
-                                    >Travelers' nationality<input
-                                        v-model="request.nationality"
-                                        required /></label
-                                ><label
-                                    >Notes<textarea v-model="request.notes" />
-                                </label>
-                            </div>
-                            <div class="flow-form">
+                                        max="20"
+                                        v-model.number="request.children"
+                                        required
+                                /></label>
                                 <label
-                                    >Single supplement<input
+                                    >Single supplement (persons)<input
                                         v-model.number="request.singles"
                                         type="number"
                                         min="0"
                                         :max="request.adults"
                                 /></label>
+                                <label class="package-notes"
+                                    >Notes (optional)<input
+                                        v-model="request.notes"
+                                        placeholder="e.g. one triple room, connecting rooms"
+                                /></label>
                             </div>
-                            <label
-                                v-for="(s, i) in selected.supplements"
-                                :key="i"
-                                style="display: flex; gap: 8px; margin: 8px 0"
-                                ><input
-                                    v-model="request.supplement_ids"
-                                    type="checkbox"
-                                    :value="i"
-                                    :disabled="s.mandatory"
-                                    style="width: auto"
-                                />{{ s.name }} · {{ money(s.price_cents) }} /
-                                person
-                                {{ s.mandatory ? '(Mandatory)' : '' }}</label
-                            ><BookingTravelers
+                            <BookingTravelers
                                 v-model="request.travelers"
                                 :adults="Number(request.adults)"
                                 :children="Number(request.children)"
                                 :child-max="selected.child_max"
+                                :free-under="selected.free_under"
                             />
                             <p
                                 v-if="selected.rates?.length && !selectedRate"
@@ -1381,14 +1801,24 @@ function togglePackage(p: Package) {
                             >
                                 No season rate is available for this date.
                             </p>
-                            <p>
-                                Total:
-                                <b>{{
-                                    pricePreview === null
-                                        ? '—'
-                                        : money(pricePreview)
-                                }}</b>
-                            </p>
+                            <div v-else class="quote-preview">
+                                <div
+                                    v-for="line in priceLines"
+                                    :key="line.label"
+                                    class="quote-line"
+                                >
+                                    <span>{{ line.label }}</span
+                                    ><span>{{ money(line.amount) }}</span>
+                                </div>
+                                <div class="quote-line quote-total">
+                                    <span>Total</span
+                                    ><b>{{
+                                        pricePreview === null
+                                            ? '—'
+                                            : money(pricePreview)
+                                    }}</b>
+                                </div>
+                            </div>
                             <p
                                 v-for="(error, key) in request.errors"
                                 :key="key"
@@ -1430,14 +1860,26 @@ small {
     color: #6b7280;
     font-size: 11px;
 }
-.package-form > label:first-child,
-.package-form > label:nth-child(10),
-.package-form > label:nth-child(11),
-.package-form > label:nth-child(12) {
+.package-form > label:first-child {
     grid-column: span 2;
 }
 .package-form {
     align-items: start;
+}
+.package-writing {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 14px;
+    margin-top: 16px;
+}
+.package-writing label {
+    display: grid;
+    gap: 4px;
+    color: #6b7280;
+    font-size: 12px;
+}
+.package-writing textarea {
+    color: #1f2433;
 }
 .flow-form {
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1455,26 +1897,175 @@ small {
     }
 }
 
-.b2b-tracker {
+.b2b-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 18px;
+}
+.sales-heading > div:first-child {
+    flex: 1 1 340px;
+}
+.sales-heading h1 {
+    margin: 0;
+}
+.b2b-heading-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+@media (max-width: 1100px) {
+    .b2b-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 720px) {
+    .b2b-grid {
+        grid-template-columns: 1fr;
+    }
+}
+.b2b-banner {
+    background: #7c1117;
+    color: white;
+    padding: 18px 18px 14px;
+    font-size: 12px;
+}
+.b2b-banner.egypt {
+    background: #b45309;
+}
+.b2b-banner.jordan {
+    background: #9f1820;
+}
+.b2b-banner b {
+    display: block;
+    font-size: 17px;
+    line-height: 1.3;
+    margin-top: 2px;
+}
+.b2b-banner .sales-badge {
+    margin-top: 8px;
+    background: #ffffff33;
+    color: #fff;
+}
+.portal-package,
+.package-content {
+    display: flex;
+    flex-direction: column;
+}
+.portal-package {
+    margin: 0;
+}
+.package-content {
+    flex: 1;
+    gap: 8px;
+}
+.package-footer,
+.collection-actions,
+.quote-line {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+.package-footer {
+    margin-top: auto;
+    align-items: end;
+}
+.package-footer b {
+    font-size: 22px;
+}
+.portal-filter,
+.booking-filters {
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
-    font-size: 10px;
+    align-items: center;
+}
+.portal-filter input {
+    flex: 1 1 220px;
+    max-width: 320px;
+}
+.booking-filters {
+    margin-bottom: 12px;
+}
+.package-chip {
+    display: inline-block;
+    border-radius: 999px;
+    background: #f1f5f9;
+    font-size: 12px;
+    padding: 2px 10px;
+    margin: 2px 4px 2px 0;
+}
+.text-action {
+    color: #9f1820;
+    font-weight: 600;
+}
+.paid-amount {
+    color: #166534;
+}
+.collection-buttons {
+    white-space: nowrap;
+}
+.small-button {
+    min-height: 30px;
+    padding: 5px 11px;
+    font-size: 12px;
+}
+.payment-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin: 12px 0;
+}
+@media (max-width: 600px) {
+    .payment-kpis {
+        grid-template-columns: 1fr;
+    }
+}
+.payment-kpis > div {
+    border: 1px solid #e8eaef;
+    border-radius: 10px;
+    padding: 10px;
+}
+.receipt-field {
+    display: block;
+    margin: 10px 0;
+}
+.package-program {
+    list-style: decimal;
+    padding-inline-start: 20px;
+}
+.package-program li {
+    margin: 3px 0;
+}
+.active-season,
+.quote-preview {
+    background: #fdf2f3;
+}
+.quote-preview {
+    border-radius: 10px;
+    margin: 16px 0;
+    padding: 14px 16px;
+}
+.quote-total {
+    border-top: 1px solid #f6cdd1;
+    padding-top: 8px;
     margin-top: 8px;
 }
-.b2b-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: 18px;
-}
-.b2b-banner {
-    background: linear-gradient(135deg, #a3161e, #7c1117);
-    color: white;
-    padding: 28px;
+.booking-supplement {
     display: flex;
-    gap: 18px;
     align-items: center;
-    font-size: 20px;
+    gap: 8px;
+    margin: 6px 0;
+}
+.booking-supplement input {
+    width: auto;
+}
+.package-notes {
+    grid-column: span 3;
+}
+@media (max-width: 1000px) {
+    .package-notes {
+        grid-column: 1 / -1;
+    }
 }
 .b2b-overlay {
     position: fixed;
@@ -1490,6 +2081,14 @@ small {
     width: 100%;
     max-height: 90vh;
     overflow: auto;
+}
+.b2b-modal > h2 {
+    justify-content: space-between;
+}
+.flow-button.b2b-success {
+    background: #166534;
+    border-color: #166534;
+    color: white;
 }
 .b2b-modal h3 {
     font-weight: 700;

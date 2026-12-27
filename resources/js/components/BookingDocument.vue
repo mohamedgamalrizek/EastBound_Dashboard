@@ -4,10 +4,12 @@ import CompanyDocumentFooter from '@/components/CompanyDocumentFooter.vue';
 import { computed } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 import { money } from '@/lib/accounting';
+import { b2bDate } from '@/lib/b2b';
 import { receipt, travelerCopy } from '@/routes/b2b';
 export type BookingDocumentData = {
     id: number;
-    user: { name: string };
+    user: { name: string; email?: string; team?: string | null };
+    owner?: { name: string } | null;
     snapshot: {
         title: string;
         destination?: string;
@@ -16,6 +18,7 @@ export type BookingDocumentData = {
         program?: string;
         included?: string;
         season?: string;
+        supplements?: string[];
     };
     status: string;
     adults: number;
@@ -50,7 +53,9 @@ export type BookingDocumentData = {
               copy_name?: string;
           }[]
         | null;
-    history?: { action: string; by: string; at: string }[] | null;
+    history?:
+        | { action: string; by: string; at: string; role?: string }[]
+        | null;
     payments?:
         | {
               id: string;
@@ -58,7 +63,7 @@ export type BookingDocumentData = {
               amount_cents: number;
               method: string;
               reference: string | null;
-              receipt_name: string;
+              receipts?: { name: string }[];
           }[]
         | null;
 };
@@ -327,21 +332,45 @@ const print = () => window.print();
                                         <td>{{ p.method }}</td>
                                         <td>{{ p.reference || '—' }}</td>
                                         <td>
-                                            <a
-                                                v-if="
-                                                    can(
-                                                        partner
-                                                            ? 'partner.bookings.download_receipt'
-                                                            : 'b2b.collections.download_receipt',
-                                                    )
-                                                "
-                                                :href="
-                                                    receipt.url({
-                                                        booking: booking.id,
-                                                        payment: p.id,
-                                                    })
-                                                "
-                                                >{{ p.receipt_name }}</a
+                                            <template
+                                                v-for="(
+                                                    file, attachment
+                                                ) in p.receipts"
+                                                :key="attachment"
+                                            >
+                                                <a
+                                                    v-if="
+                                                        can(
+                                                            partner
+                                                                ? 'partner.bookings.download_receipt'
+                                                                : 'b2b.collections.download_receipt',
+                                                        )
+                                                    "
+                                                    class="receipt-link"
+                                                    :href="
+                                                        receipt.url(
+                                                            {
+                                                                booking:
+                                                                    booking.id,
+                                                                payment: p.id,
+                                                            },
+                                                            {
+                                                                query: {
+                                                                    attachment,
+                                                                },
+                                                            },
+                                                        )
+                                                    "
+                                                    >{{ file.name }}</a
+                                                >
+                                                <span
+                                                    v-else
+                                                    class="receipt-link"
+                                                    >{{ file.name }}</span
+                                                >
+                                            </template>
+                                            <span v-if="!p.receipts?.length"
+                                                >—</span
                                             >
                                         </td>
                                         <td class="n">
@@ -390,19 +419,56 @@ const print = () => window.print();
                                     v-for="(h, i) in booking.history || []"
                                     :key="i"
                                 >
-                                    <td>{{ h.at.slice(0, 10) }}</td>
-                                    <td>{{ h.by }}</td>
-                                    <td>{{ h.action }}</td>
+                                    <td>{{ b2bDate(h.at) }}</td>
+                                    <td>
+                                        {{ h.by
+                                        }}<small
+                                            v-if="h.role"
+                                            class="receipt-link"
+                                            >{{
+                                                (
+                                                    page.props.flow as {
+                                                        roles: Record<
+                                                            string,
+                                                            string
+                                                        >;
+                                                    }
+                                                ).roles[h.role] || h.role
+                                            }}</small
+                                        >
+                                    </td>
+                                    <td>
+                                        {{
+                                            (
+                                                {
+                                                    approve:
+                                                        'Approved the price and sent to Reservation',
+                                                    reject: 'Rejected the request',
+                                                    assign: 'Assigned a sales owner',
+                                                    confirm:
+                                                        'Checked availability and confirmed',
+                                                    unavailable:
+                                                        'Marked not available',
+                                                    payment:
+                                                        'Recorded a payment',
+                                                } as Record<string, string>
+                                            )[h.action] || h.action
+                                        }}
+                                    </td>
                                 </tr>
                             </tbody>
                         </table></template
                     >
+                    <slot name="after" />
                     <CompanyDocumentFooter />
                 </article>
             </section></div
     ></Teleport>
 </template>
 <style>
+.booking-document .receipt-link {
+    display: block;
+}
 .booking-document-overlay {
     position: fixed;
     inset: 0;
@@ -417,6 +483,20 @@ const print = () => window.print();
     max-height: 92vh;
     overflow: auto;
     background: white;
+    color: #1f2433;
+}
+.booking-document .flow-body {
+    padding: 18px 20px;
+}
+.booking-document .flow-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+.booking-document th,
+.booking-document td {
+    padding: 8px 10px;
+    border-bottom: 1px solid #eef0f3;
+    text-align: start;
 }
 .booking-document .document-actions {
     display: flex;

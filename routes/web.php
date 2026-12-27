@@ -23,16 +23,20 @@ Route::get('/', function (): RedirectResponse {
 })->name('home');
 
 Route::middleware('guest:web')->group(function (): void {
-    Route::inertia('b2b/login', 'auth/B2bLogin')->name('b2b.login');
+    Route::inertia('b2b/login', 'auth/B2bLogin', ['staff' => true])->name('b2b.login');
     Route::post('b2b/login', [AuthenticatedSessionController::class, 'store'])
         ->middleware('throttle:login')->name('b2b.login.store');
+    Route::inertia('partner/login', 'auth/B2bLogin', ['staff' => false])->name('partner.login');
+    Route::post('partner/login', [AuthenticatedSessionController::class, 'store'])
+        ->middleware('throttle:login')->name('partner.login.store');
 });
 
 Route::post('b2b/logout', function (Request $request, AuthenticatedSessionController $session): RedirectResponse {
-    abort_unless($request->user()->usesB2bStaffPortal(), 403);
+    $partner = $request->user()->workflowRole() === 'b2b';
+    abort_unless($partner || $request->user()->usesB2bStaffPortal(), 403);
     $session->destroy($request);
 
-    return to_route('b2b.login');
+    return to_route($partner ? 'partner.login' : 'b2b.login');
 })->middleware('auth:web')->name('b2b.logout');
 
 Route::get('website-assets/logo/{filename}', [WebsiteStudioController::class, 'logo'])
@@ -67,6 +71,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('b2b/bookings/{booking}/travelers/{index}/copy', [B2bController::class, 'travelerCopy'])->whereNumber('index')->name('b2b.travelerCopy');
     Route::post('b2b/tailor-made', [B2bController::class, 'tailorMade'])->name('b2b.tailorMade');
     Route::post('b2b/packages', [B2bController::class, 'package'])->name('b2b.package');
+    Route::patch('b2b/packages/{package}/visibility', [B2bController::class, 'packageVisibility'])->name('b2b.package-visibility');
     Route::post('b2b/packages/{package}/book', [B2bController::class, 'book'])->name('b2b.book');
     Route::post('b2b/bookings/{booking}', [B2bController::class, 'decision'])->name('b2b.decision');
     Route::delete('b2b/partners/{user}', [B2bController::class, 'destroyPartner'])->name('b2b.destroyPartner');

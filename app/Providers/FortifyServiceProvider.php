@@ -37,13 +37,17 @@ class FortifyServiceProvider extends ServiceProvider
             $login = $request->string('email')->lower()->toString();
             $user = User::where('email', $login)->first() ?? User::where('username', $login)->first();
             $staffPortal = $request->routeIs('b2b.login.store');
+            $partnerPortal = $request->routeIs('partner.login.store');
 
             if (! $user || ! $user->active || ! $user->accessRole || $user->usesB2bStaffPortal() !== $staffPortal || ! Hash::check($request->input('password'), $user->password)) {
                 return null;
             }
+            if ($partnerPortal && $user->workflowRole() !== 'b2b') {
+                return null;
+            }
 
             $request->session()->put('login.b2b_staff', $staffPortal);
-            if ($staffPortal) {
+            if ($staffPortal || $partnerPortal) {
                 $request->session()->forget('url.intended');
             }
 

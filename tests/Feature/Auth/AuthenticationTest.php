@@ -86,6 +86,19 @@ test('the B2B staff portal renders its own login page', function () {
         ->assertInertia(fn (Assert $page) => $page->component('auth/B2bLogin'));
 });
 
+test('a travel agency signs in through the partner portal and only reaches its own packages', function () {
+    $partner = User::factory()->create(['role' => 'b2b', 'username' => 'agency-portal']);
+    $this->get(route('partner.login'))->assertInertia(fn (Assert $page) => $page
+        ->component('auth/B2bLogin')->where('staff', false));
+
+    $this->post(route('partner.login.store'), ['email' => $partner->username, 'password' => 'password'])
+        ->assertRedirect(route('dashboard', absolute: false));
+    $this->assertAuthenticatedAs($partner);
+    $this->get(route('dashboard'))->assertRedirect(route('b2b.index', ['view' => 'packages']));
+    $this->get(route('b2b.index', ['view' => 'overview']))->assertForbidden();
+    $this->post(route('b2b.logout'))->assertRedirect(route('partner.login'));
+});
+
 test('B2B staff can only sign in through their portal', function (string $role) {
     $user = User::factory()->create(['role' => $role, 'username' => $role.'-staff']);
     $credentials = ['email' => $user->username, 'password' => 'password'];

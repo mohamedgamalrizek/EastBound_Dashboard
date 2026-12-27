@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import FlowIcon from './FlowIcon.vue';
+const props = defineProps<{ workflow?: 'b2b' }>();
 const open = ref(false);
-const steps = [
+const tripSteps = [
     [
         'Lead & Assignment',
         'Sales Manager',
@@ -44,6 +45,34 @@ const steps = [
         'After the trip ends and all customer and vendor payments are settled, close the file to list the customer in Customers.',
     ],
 ];
+const b2bSteps = [
+    [
+        'Request sent',
+        'Partner agency',
+        'Choose a package and season rate, or send a tailor-made request with the dates and travelers.',
+    ],
+    [
+        'Review & approve',
+        'Sales B2B',
+        'Review the request, price tailor-made trips, and set the payment deadline before sending it to Reservation.',
+    ],
+    [
+        'Check availability',
+        'Reservation',
+        'Confirm the hotels and services, and record what was booked. Confirmation releases the letter to the agency and the invoice to Accounting.',
+    ],
+    [
+        'Collect payment',
+        'Accounting',
+        'Record each amount received and attach the receipts. The agency can see the remaining balance in Your bookings.',
+    ],
+    [
+        'Paid',
+        'Accounting',
+        'The booking is fully paid once the remaining balance reaches zero.',
+    ],
+];
+const steps = computed(() => (props.workflow === 'b2b' ? b2bSteps : tripSteps));
 </script>
 <template>
     <div>

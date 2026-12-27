@@ -163,7 +163,6 @@ const workspaceGroups: { title: string; items: SidebarItem[] }[] = [
             b2b('B2B Packages', 'b2b.packages.view', 'packages', 'map'),
             b2b('B2B Partners', 'b2b.partners.view', 'partners', 'brief'),
             b2b('Packages', 'partner.packages.view', 'packages', 'map'),
-            b2b('My Bookings', 'partner.bookings.view', 'bookings', 'check'),
         ],
     },
     {
@@ -531,7 +530,7 @@ function selectSidebarItem(): void {
                     <small>{{ flow.roles[user.role_key] }}</small>
                 </div>
                 <Link
-                    :href="b2bStaff ? b2bLogout() : logout()"
+                    :href="b2bStaff || user.role === 'b2b' ? b2bLogout() : logout()"
                     as="button"
                     class="flow-button"
                     >Sign out</Link

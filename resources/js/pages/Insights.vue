@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { bookingWorkflowLabel } from '@/lib/b2b';
 import { computed, ref, watch } from 'vue';
 import { Head, Link, usePage, useForm } from '@inertiajs/vue3';
 import FlowGuide from '@/components/FlowGuide.vue';
@@ -229,7 +230,7 @@ const requestRows = computed(() =>
             type: b.tailor_made ? 'B2B — tailor-made' : 'B2B — package',
             name: b.agency,
             sub: b.title,
-            stage: b.status,
+            stage: bookingWorkflowLabel(b),
             now:
                 b.status === 'Pending'
                     ? 'Sales B2B'
@@ -368,13 +369,10 @@ const upcoming = computed(() => {
 const cards = computed(() => {
     if (isB2bProfile.value)
         return [
-            ['Requests handled', bookings.value.length],
-            [
-                'Approved',
-                bookings.value.filter((b) => b.sales_approved_at).length,
-            ],
-            ['Confirmed value', money(b2bValue.value)],
-            ['Time to approve', dayTime(approvalTime(bookings.value))],
+            ['Requests handled', bookings.value.length, `${bookings.value.filter((b) => b.status === 'Pending').length} waiting for you`],
+            ['Approved', bookings.value.filter((b) => b.sales_approved_at).length, `${bookings.value.filter((b) => b.status === 'Rejected' && !b.sales_approved_at).length} rejected`],
+            ['Confirmed value', money(b2bValue.value), `${approved.value.length} confirmed bookings`],
+            ['Time to approve', dayTime(approvalTime(bookings.value)), `Team average: ${dayTime(props.benchmarks[period.value]?.approval == null ? null : props.benchmarks[period.value].approval! * 1440)}`],
         ];
     if (props.view === 'sales')
         return tab.value === 'B2B sales team'
@@ -720,7 +718,7 @@ const charts = computed(() => {
         </div>
         <div v-if="view !== 'requests'" class="metrics">
             <article v-for="(c, i) in cards" :key="i">
-                <small>{{ c[0] }}</small><strong>{{ c[1] }}</strong>
+                <small>{{ c[0] }}</small><strong>{{ c[1] }}</strong><small v-if="c[2]">{{ c[2] }}</small>
             </article>
         </div>
         <section
@@ -1046,16 +1044,6 @@ const charts = computed(() => {
         </div>
         <section v-if="isB2bProfile" class="flow-card">
             <h2>Your B2B requests</h2>
-            <div class="flow-body flow-muted">
-                Team average time to approve:
-                {{
-                    dayTime(
-                        benchmarks[period]?.approval === null
-                            ? null
-                            : (benchmarks[period]?.approval || 0) * 1440,
-                    )
-                }}
-            </div>
             <FlowDataTable
                 :headers="['Ref', 'Agency', 'Program', 'Stage', 'Value']"
                 :empty="!bookings.length"
@@ -1075,13 +1063,7 @@ const charts = computed(() => {
                         {{ b.title
                         }}<small v-if="b.tailor_made">Tailor-made</small>
                     </td>
-                    <td>
-                        {{
-                            b.status === 'Reservation'
-                                ? 'With Reservation'
-                                : b.status
-                        }}
-                    </td>
+                    <td>{{ bookingWorkflowLabel(b) }}</td>
                     <td>{{ b.total_cents ? money(b.total_cents) : '—' }}</td>
                 </tr></FlowDataTable
             >

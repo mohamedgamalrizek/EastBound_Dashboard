@@ -2,6 +2,7 @@
 import { Form, Head, Link, usePage } from '@inertiajs/vue3';
 import { store } from '@/routes/login';
 import { request } from '@/routes/password';
+import { login as partnerLogin } from '@/routes/partner';
 const page = usePage();
 defineProps<{ status?: string; canResetPassword: boolean }>();
 </script>
@@ -76,6 +77,7 @@ defineProps<{ status?: string; canResetPassword: boolean }>();
                         >{{ page.props.system.support_email }}</a
                     >
                 </p>
+                <Link :href="partnerLogin()" class="login-help">FLOW Partner Portal</Link>
             </div>
         </section>
     </main>

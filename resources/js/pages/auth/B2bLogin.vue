@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { Form, Head } from '@inertiajs/vue3';
-import { store } from '@/routes/b2b/login';
+import { store as staffLogin } from '@/routes/b2b/login';
+import { store as partnerLogin } from '@/routes/partner/login';
+
+defineProps<{ staff: boolean }>();
 </script>
 
 <template>
     <main class="partner-login">
-        <Head title="FLOW Partner Portal" />
+        <Head :title="staff ? 'FLOW B2B Workspace' : 'FLOW Partner Portal'" />
         <section class="partner-card" aria-labelledby="partner-title">
             <header class="partner-heading">
                 <svg
@@ -20,12 +23,22 @@ import { store } from '@/routes/b2b/login';
                     />
                 </svg>
                 <div>
-                    <h1 id="partner-title">FLOW Partner Portal</h1>
-                    <p>For our B2B travel agencies</p>
+                    <h1 id="partner-title">
+                        {{
+                            staff ? 'FLOW B2B Workspace' : 'FLOW Partner Portal'
+                        }}
+                    </h1>
+                    <p>
+                        {{
+                            staff
+                                ? 'For the B2B sales team'
+                                : 'For our B2B travel agencies'
+                        }}
+                    </p>
                 </div>
             </header>
             <Form
-                v-bind="store.form()"
+                v-bind="staff ? staffLogin.form() : partnerLogin.form()"
                 class="partner-form"
                 :reset-on-error="['password']"
                 :reset-on-success="['password']"

@@ -38,8 +38,10 @@ it('shows verification and close tasks only when accounting can act', function (
 });
 
 it('shows B2B sales their pending requests on My Tasks', function () {
+    $sales = User::factory()->create(['role' => 'b2bsales']);
+    $booking = PartnerBooking::factory()->create(['owner_id' => $sales->id]);
     PartnerBooking::factory()->create();
-    $this->actingAs(User::factory()->create(['role' => 'b2bsales']))->get(route('dashboard'))->assertInertia(fn (AssertableInertia $page) => $page->component('Dashboard')->has('tasks', 1)->where('tasks.0.tag', 'B2B request')->where('metrics', null));
+    $this->actingAs($sales)->get(route('dashboard'))->assertInertia(fn (AssertableInertia $page) => $page->component('Dashboard')->has('tasks', 1)->where('tasks.0.tag', 'B2B request')->where('tasks.0.url', route('b2b.index', ['view' => 'bookings', 'booking' => $booking->id]))->where('metrics', null));
 });
 
 it('shows unassigned leads to managers and unbooked orders to reservation', function () {

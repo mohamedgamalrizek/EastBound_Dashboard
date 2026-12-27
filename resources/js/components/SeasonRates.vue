@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { dateAfter } from '@/lib/tripProgram';
 export type Rate = {
     season: string;
     from: string;
@@ -29,6 +30,16 @@ const fields = [
     ['single_cost_cents', 'Cost single'],
 ] as const;
 function add() {
+    const previous = rates.value.at(-1);
+    if (previous?.to) {
+        rates.value.push({
+            ...previous,
+            season: 'Low',
+            from: dateAfter(previous.to, 1),
+            to: dateAfter(previous.to, 91),
+        });
+        return;
+    }
     rates.value.push({
         season: 'Low',
         from: '',
@@ -98,7 +109,7 @@ function add() {
                             <input
                                 :aria-label="label"
                                 type="number"
-                                min="0"
+                                :min="key === 'adult_cents' ? 0.01 : 0"
                                 step="0.01"
                                 :value="r[key] / 100"
                                 @input="
@@ -114,8 +125,10 @@ function add() {
                         </td>
                         <td>
                             <button
+                                v-if="rates.length > 1"
                                 type="button"
                                 class="flow-button"
+                                aria-label="Remove season"
                                 @click="rates.splice(i, 1)"
                             >
                                 ×

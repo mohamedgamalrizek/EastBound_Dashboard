@@ -20,6 +20,11 @@ class PartnerBooking extends Model
         return $this->belongsTo(User::class)->withTrashed();
     }
 
+    public function owner(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'owner_id')->withTrashed();
+    }
+
     public function receivedCents(): int
     {
         return $this->payments ? (int) collect($this->payments)->sum('amount_cents') : ($this->paid_at ? (int) $this->total_cents : 0);

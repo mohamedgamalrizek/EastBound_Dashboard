@@ -31,7 +31,7 @@ class DashboardController extends Controller
         if ($role === 'rep') {
             $query->where('owner_id', $request->user()->id);
         }
-        if (in_array($role, ['b2bsales', 'b2b'], true)) {
+        if (in_array($role, ['b2bsales', 'b2bmanager', 'b2b'], true)) {
             $query->whereRaw('1=0');
         }
         $trips = $query->get();
@@ -122,13 +122,18 @@ class DashboardController extends Controller
             }
         }
         if (in_array($role, ['gm', 'b2bsales', 'accounting'], true)) {
-            $bookings = PartnerBooking::with('user:id,name')->where(fn ($q) => $q->where('status', 'Pending')->orWhere(fn ($q) => $q->where('status', 'Approved')->whereNull('paid_at')))->get();
+            $bookings = PartnerBooking::with('user:id,name')->where(fn ($q) => $q->where('status', 'Pending')->orWhere(fn ($q) => $q->where('status', 'Approved')->whereNull('paid_at')))
+                ->when($role === 'b2bsales', fn ($q) => $q->where('owner_id', $user->id))->get();
             foreach ($bookings as $booking) {
                 $pending = $booking->status === 'Pending';
                 if (($pending && ! in_array($role, ['gm', 'b2bsales'], true)) || (! $pending && ($role === 'b2bsales' || ! $booking->pay_due || $booking->pay_due > now()->addDays(7)->toDateString()))) {
                     continue;
                 }
-                $tasks[] = ['key' => 'b2b-'.$booking->id, 'id' => null, 'name' => $booking->user->name, 'reference' => 'B2B-'.$booking->id, 'stage' => null, 'tag' => $pending ? 'B2B request' : ($booking->pay_due < $today ? 'B2B overdue' : 'B2B collection'), 'color' => $pending ? 'blue' : ($booking->pay_due < $today ? 'red' : 'amber'), 'description' => ($booking->snapshot['title'] ?? 'Package').' · '.$money($pending ? $booking->total_cents : max(0, $booking->total_cents - $booking->receivedCents())).($pending ? ' — waiting for confirmation.' : ' due '.$booking->pay_due), 'assign' => false, 'url' => route('b2b.index', ['view' => $pending ? 'bookings' : 'collections'])];
+                $tag = $pending ? ($booking->tailor_made ? 'Tailor-made request' : 'B2B request') : ($booking->pay_due < $today ? 'B2B overdue' : 'B2B collection');
+                $description = $pending
+                    ? 'check-in '.$booking->check_in.' · '.$booking->adults.' adults · '.($booking->tailor_made ? 'needs a price' : $money($booking->total_cents))
+                    : $money(max(0, $booking->total_cents - $booking->receivedCents())).' due '.$booking->pay_due;
+                $tasks[] = ['key' => 'b2b-'.$booking->id, 'id' => null, 'name' => $booking->user->name, 'reference' => $pending ? 'B2B-'.$booking->id : ($booking->invoice_code ?: 'B2B-'.$booking->id), 'stage' => null, 'tag' => $tag, 'color' => $pending ? ($booking->tailor_made ? 'purple' : 'amber') : ($booking->pay_due < $today ? 'red' : 'amber'), 'description' => ($booking->snapshot['title'] ?? 'Package').' · '.$description, 'assign' => false, 'url' => route('b2b.index', ['view' => $pending ? 'bookings' : 'collections', ...($pending ? ['booking' => $booking->id] : ['invoice' => $booking->id])])];
             }
         }
         if (in_array($role, ['gm', 'reservation'], true)) {
@@ -153,7 +158,7 @@ class DashboardController extends Controller
                 'Low margin' => 'trips.file.view_costs',
             ];
             $b2bTasks = [
-                'B2B request' => 'b2b.bookings.view', 'B2B overdue' => 'b2b.collections.view',
+                'B2B request' => 'b2b.bookings.view', 'Tailor-made request' => 'b2b.bookings.view', 'B2B overdue' => 'b2b.collections.view',
                 'B2B collection' => 'b2b.collections.view', 'B2B availability check' => 'b2b.reservation.view',
             ];
             $tasks = array_values(array_filter($tasks, function (array $task) use ($user, $tripTasks, $b2bTasks): bool {
