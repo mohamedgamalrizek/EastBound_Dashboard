@@ -164,6 +164,57 @@ it('blocks role delegation and account assignment above the acting administrator
     ])->assertForbidden();
 });
 
+it('hides partner roles from Users and rejects attempts to assign them there', function () {
+    $admin = User::factory()->create(['role' => 'gm']);
+    $staff = User::factory()->create(['role' => 'rep']);
+    $partner = User::factory()->create(['role' => 'b2b']);
+    $partnerRole = AccessRole::factory()->create(['profile' => 'b2b']);
+
+    $this->actingAs($admin)->get(route('users.index'))->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->component('Users')
+            ->missing('assignableRoles.b2b')->missing('assignableRoles.'.$partnerRole->key)->has('assignableRoles.rep'));
+
+    $this->post(route('users.store'), [
+        'name' => 'New partner', 'email' => 'new-partner@example.test', 'password' => 'new-test-password-123', 'role' => 'b2b',
+    ])->assertSessionHasErrors('role');
+    $this->patch(route('users.update', $staff), ['role' => $partnerRole->key, 'active' => true])->assertSessionHasErrors('role');
+    $this->assertDatabaseHas('users', ['id' => $staff->id, 'role' => 'rep']);
+    $this->assertDatabaseHas('users', ['id' => $partner->id, 'role' => 'b2b', 'deleted_at' => null]);
+});
+
+it('removes a user from Users and denies authentication while keeping their trips and ownership', function () {
+    $admin = User::factory()->create(['role' => 'gm']);
+    $staff = User::factory()->create(['role' => 'rep', 'remember_token' => 'previous-remember-token']);
+    $trip = Trip::factory()->for($staff, 'owner')->create();
+
+    $this->actingAs($admin)->from(route('users.index'))->delete(route('users.destroy', $staff))
+        ->assertSessionHasNoErrors()->assertRedirect(route('users.index'));
+
+    $this->assertSoftDeleted($staff);
+    $this->assertDatabaseHas('users', ['id' => $staff->id, 'active' => false, 'remember_token' => null]);
+    $this->get(route('users.index'))->assertInertia(fn (Assert $page) => $page->has('users', 1)->where('users.0.id', $admin->id));
+    $this->get(route('trips.show', $trip))->assertInertia(fn (Assert $page) => $page->where('trip.owner.name', $staff->name));
+    $this->patch(route('users.update', $staff), ['role' => 'rep', 'active' => true])->assertNotFound();
+
+    $this->post(route('logout'));
+    $this->post(route('login.store'), ['email' => $staff->email, 'password' => 'password'])->assertSessionHasErrors();
+    $this->assertGuest();
+});
+
+it('prevents account deletion without permission or against your own or a higher access account', function () {
+    $admin = User::factory()->create(['role' => 'gm']);
+    $staff = User::factory()->create(['role' => 'rep']);
+    $restrictedAdmin = User::factory()->create(['role' => AccessRole::factory()->create([
+        'profile' => 'gm', 'matrix_permissions' => ['users.view', 'users.delete'],
+    ])->key]);
+
+    $this->actingAs($staff)->delete(route('users.destroy', $admin))->assertForbidden();
+    $this->actingAs($restrictedAdmin)->delete(route('users.destroy', $admin))->assertForbidden();
+    $this->actingAs($admin)->delete(route('users.destroy', $admin))->assertForbidden();
+
+    $this->assertNotSoftDeleted($admin);
+});
+
 it('keeps the partner portal scoped to its account even when internal access is submitted', function () {
     $partnerRole = AccessRole::where('key', 'b2b')->sole();
     $this->actingAs(User::factory()->create(['role' => 'gm']))->put(route('roles.update', $partnerRole), [

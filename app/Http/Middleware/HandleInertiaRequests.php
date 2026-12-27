@@ -43,7 +43,7 @@ class HandleInertiaRequests extends Middleware
             ...parent::share($request),
             'name' => config('app.name'),
             'system' => SystemSetting::current()->shared((bool) $request->user()),
-            'flow' => ['roles' => AccessRole::labels(), 'permissions' => $request->user()?->accessPermissions() ?? [], 'counts' => fn (): array => $this->counts($request)],
+            'flow' => ['roles' => AccessRole::labels(), 'permissions' => $request->user()?->accessPermissions() ?? [], 'canViewFollowUps' => $request->user()?->canViewLeadFollowUps() ?? false, 'counts' => fn (): array => $this->counts($request)],
             'auth' => [
                 'user' => $request->user() ? [...$request->user()->toArray(), 'role_key' => $request->user()->role, 'role' => $request->user()->workflowRole(), 'read_only' => $request->user()->accessRole?->read_only] : null,
             ],
@@ -58,6 +58,15 @@ class HandleInertiaRequests extends Middleware
             return [];
         }
         $counts = [];
+        if ($user->canViewLeadFollowUps()) {
+            $today = now()->toDateString();
+            $counts['Follow-ups'] = Trip::openForFollowUps($user)->select('history')->cursor()
+                ->filter(function (Trip $trip) use ($today): bool {
+                    $date = $trip->latestFollowUp()['followup']['next_date'] ?? null;
+
+                    return $date && $date <= $today;
+                })->count();
+        }
         if ($user->can('trips.assign.view')) {
             $counts['Assign Leads'] = Trip::whereNull('owner_id')->count();
         }

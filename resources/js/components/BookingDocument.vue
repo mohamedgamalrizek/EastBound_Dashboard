@@ -407,7 +407,7 @@ const print = () => window.print();
     position: fixed;
     inset: 0;
     z-index: 100;
-    background: #10182799;
+    background: var(--flow-backdrop);
     display: grid;
     place-items: center;
     padding: 24px;

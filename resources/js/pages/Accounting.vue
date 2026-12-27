@@ -651,10 +651,10 @@ function downloadInvoice() {
                         <td>{{ date(t.invoice_date) }}</td>
                         <td>
                             <b>{{ t.name }}</b
-                            ><small
-                                >{{ t.customer_code }} ·
-                                {{ t.owner_name }}</small
-                            >
+                            ><small>
+                                <template v-if="t.customer_code">{{ t.customer_code }} · </template>
+                                {{ t.owner_name }}
+                            </small>
                         </td>
                         <td>
                             <Link :href="show(t.id)" class="red"
@@ -1562,9 +1562,9 @@ function downloadInvoice() {
                             </div>
                         </header>
                         <p>
-                            <b>Bill to</b><br />{{ invoice.name }} ({{
-                                invoice.customer_code
-                            }})<br />{{ invoice.email }} · {{ invoice.phone
+                            <b>Bill to</b><br />{{ invoice.name }}<template v-if="invoice.customer_code">
+                                ({{ invoice.customer_code }})</template
+                            ><br />{{ invoice.email }} · {{ invoice.phone
                             }}<br />{{ invoice.country }}
                         </p>
                         <FlowDataTable
@@ -1881,7 +1881,7 @@ function downloadInvoice() {
 .finance-overlay {
     position: fixed;
     inset: 0;
-    background: #11182788;
+    background: var(--flow-backdrop);
     z-index: 100;
     display: grid;
     place-items: center;

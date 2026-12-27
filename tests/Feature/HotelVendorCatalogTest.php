@@ -79,7 +79,7 @@ it('opens newly added hotels and persists contract seasons, room types and suppl
     $this->post(route('hotels.store'), $broken)->assertSessionHasErrors('rate_periods');
 
     $rep = User::factory()->create(['role' => 'rep']);
-    $trip = Trip::factory()->create(['owner_id' => $rep->id]);
+    $trip = Trip::factory()->create(['owner_id' => $rep->id, 'nationality' => 'Egyptian']);
     $this->actingAs($rep)->get(route('hotels.show', $hotel))->assertOk();
     $this->post(route('hotels.store'), $contract)->assertForbidden();
     $this->get(route('trips.show', $trip))->assertInertia(fn (Assert $page) => $page

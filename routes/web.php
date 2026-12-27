@@ -72,12 +72,14 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::delete('b2b/partners/{user}', [B2bController::class, 'destroyPartner'])->name('b2b.destroyPartner');
     Route::post('b2b/partners', [B2bController::class, 'partner'])->name('b2b.partner');
     Route::get('trips', [TripController::class, 'index'])->name('trips.index');
+    Route::get('trips/follow-ups', [TripController::class, 'followups'])->name('trips.followups');
     Route::post('trips', [TripController::class, 'store'])->name('trips.store');
     Route::get('trips/deleted', [LeadTrashController::class, 'index'])->name('trips.trash.index');
     Route::post('trips/deleted/{lead}/restore', [LeadTrashController::class, 'restore'])->whereNumber('lead')->name('trips.trash.restore');
     Route::delete('trips/deleted/{lead}', [LeadTrashController::class, 'purge'])->whereNumber('lead')->name('trips.trash.purge');
     Route::delete('trips/{trip}', [LeadTrashController::class, 'destroy'])->name('trips.destroy');
     Route::get('trips/{trip}', [TripController::class, 'show'])->name('trips.show');
+    Route::get('trips/{trip}/customer-profile', [TripController::class, 'customerProfile'])->name('trips.customer-profile');
     Route::post('trips/{trip}', [TripController::class, 'update'])->name('trips.update');
     Route::get('trips/{trip}/passport/{traveler}', [TripController::class, 'passport'])->name('trips.passport');
     Route::get('trips/{trip}/proof/{payment}', [TripController::class, 'proof'])->name('trips.proof');
@@ -97,6 +99,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('users', [UserAccessController::class, 'index'])->name('users.index');
     Route::post('users', [UserAccessController::class, 'store'])->name('users.store');
     Route::patch('users/{user}', [UserAccessController::class, 'update'])->name('users.update');
+    Route::delete('users/{user}', [UserAccessController::class, 'destroy'])->name('users.destroy');
 });
 
 require __DIR__.'/settings.php';

@@ -9,7 +9,7 @@ import { index as websiteStudioIndex } from '@/routes/website-studio';
 import { index as rolesIndex } from '@/routes/roles';
 import { edit as editProfile } from '@/routes/profile';
 import { index as deletedLeads } from '@/routes/trips/trash';
-import { index as salesIndex } from '@/routes/trips';
+import { followups, index as salesIndex } from '@/routes/trips';
 import { index as hotelIndex } from '@/routes/hotels';
 import { index as accountingIndex } from '@/routes/accounting';
 import { index as insightsIndex } from '@/routes/insights';
@@ -50,7 +50,7 @@ function viewLink(
     });
 }
 
-const sales = viewLink(salesIndex, 'Sales', 'SalesQueue');
+const sales = viewLink(salesIndex, 'Sales', 'SalesQueue', 'Customers', 'CustomerProfile');
 const accounting = viewLink(accountingIndex, 'Accounting');
 const insights = viewLink(insightsIndex, 'Insights');
 const b2b = viewLink(b2bIndex, 'B2b', 'B2bWork');
@@ -74,6 +74,7 @@ const flow = computed(
             roles: Record<string, string>;
             permissions: string[];
             counts: Record<string, number>;
+            canViewFollowUps: boolean;
         },
 );
 const can = (permission: string) => flow.value.permissions.includes(permission);
@@ -93,6 +94,13 @@ const workspaceGroups: { title: string; items: SidebarItem[] }[] = [
         items: [
             sales('Assign Leads', 'trips.assign.view', 'assign', 'target'),
             sales('Leads', 'trips.leads.view', 'leads', 'target'),
+            {
+                label: 'Follow-ups',
+                permission: 'trips.leads.view',
+                href: followups(),
+                icon: 'clock',
+                pages: ['FollowUps'],
+            },
             sales('Lost Leads', 'trips.lost.view', 'lost', 'target'),
             {
                 label: 'Deleted Leads',
@@ -333,6 +341,8 @@ const menu = computed(() => {
             items: items.filter((item) => {
                 if (
                     !can(item.permission) ||
+                    (item.pages.includes('FollowUps') &&
+                        !flow.value.canViewFollowUps) ||
                     (item.permission === 'notifications.view' &&
                         !showNotificationsPage.value)
                 ) {
@@ -440,7 +450,7 @@ function selectSidebarItem(): void {
                     <div class="flow-section">{{ group.title }}</div>
                     <Link
                         v-for="item in group.items"
-                        :key="item.permission"
+                        :key="item.label"
                         :href="item.href"
                         class="flow-nav"
                         :class="{ selected: isCurrent(item) }"

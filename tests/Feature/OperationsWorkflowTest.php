@@ -27,9 +27,9 @@ it('books services pays installments and closes a fully settled past trip', func
     $this->get($ordersUrl)->assertInertia(fn (Assert $page) => $page
         ->where('trips.data.0.stage', 'booked')
         ->where('trips.data.0.all_paid', true));
-    $this->get($customersUrl)->assertInertia(fn (Assert $page) => $page->has('trips.data', 0));
+    $this->get($customersUrl)->assertInertia(fn (Assert $page) => $page->has('customers', 0));
     $this->post($url, ['action' => 'close'])->assertRedirect();
-    expect($trip->fresh()->stage)->toBe('completed');
+    $this->assertDatabaseHas('trips', ['id' => $trip->id, 'stage' => 'completed', 'customer_code' => 'C-'.$trip->id]);
     $this->get(route('trips.index', ['view' => 'payments']))->assertInertia(fn (Assert $page) => $page
         ->where('trips.data.0.id', $trip->id)
         ->where('trips.data.0.payments.0.status', 'confirmed'));
@@ -40,12 +40,14 @@ it('books services pays installments and closes a fully settled past trip', func
         ->where('trips.0.program.0.installments.1.paid', true));
 
     $this->actingAs($rep);
-    foreach (['quotations', 'orders', 'confirmed', 'customers'] as $view) {
+    foreach (['quotations', 'orders', 'confirmed'] as $view) {
         $this->get(route('trips.index', ['view' => $view]))->assertInertia(fn (Assert $page) => $page
             ->has('trips.data', 1)
             ->where('trips.data.0.id', $trip->id)
             ->where('trips.data.0.stage', 'completed'));
     }
+    $this->get($customersUrl)->assertInertia(fn (Assert $page) => $page->component('Customers')
+        ->has('customers', 1)->where('customers.0.id', $trip->id)->where('customers.0.code', 'C-'.$trip->id));
 
     $pending = Trip::factory()->create(['stage' => 'sales_order', 'order_code' => 'SO-2', 'arrival' => '2027-01-01']);
     $this->actingAs($reservation)->get(route('trips.index', ['view' => 'reservations']))->assertInertia(fn (Assert $page) => $page
@@ -53,6 +55,74 @@ it('books services pays installments and closes a fully settled past trip', func
         ->where('trips.data.0.id', $pending->id)
         ->where('trips.data.1.id', $trip->id)
         ->where('trips.data.1.booked', 1));
+});
+
+it('uses the completed stage to list customers even when older records have different identifiers', function () {
+    $rep = User::factory()->create(['role' => 'rep']);
+    $completed = Trip::factory()->for($rep, 'owner')->create(['stage' => 'completed']);
+    $booked = Trip::factory()->for($rep, 'owner')->create([
+        'stage' => 'booked', 'order_code' => 'SO-LEGACY', 'customer_code' => 'C-LEGACY',
+    ]);
+
+    $this->actingAs($rep)->get(route('trips.index', ['view' => 'customers']))
+        ->assertInertia(fn (Assert $page) => $page->has('customers', 1)->where('customers.0.id', $completed->id));
+    $this->get(route('trips.customer-profile', $completed))->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->component('CustomerProfile')->where('customer.id', $completed->id));
+    $this->get(route('trips.customer-profile', $booked))->assertNotFound();
+});
+
+it('groups completed trips into one customer profile with real payments travelers and activity', function () {
+    $rep = User::factory()->create(['role' => 'rep']);
+    $other = User::factory()->create(['role' => 'rep']);
+    $email = 'client@example.test';
+    $first = Trip::factory()->for($rep, 'owner')->create([
+        'email' => strtoupper($email), 'stage' => 'completed', 'order_code' => 'SO-1', 'customer_code' => 'C-1',
+        'arrival' => '2027-01-01', 'departure' => '2027-01-07', 'price_cents' => 10000,
+        'payments' => [['label' => 'Deposit', 'status' => 'confirmed', 'amount_cents' => 10000, 'due' => '2026-12-20', 'confirmed_at' => '2026-12-19T12:00:00Z', 'proof' => 'private-payment.pdf']],
+        'travelers' => [['name' => 'Jane Doe', 'passport_number' => 'P123', 'passport_path' => 'private-passport.pdf']],
+        'history' => [['at' => '2027-01-08T09:00:00Z', 'by' => 'Accounting', 'message' => 'Close completed.']],
+    ]);
+    $last = Trip::factory()->for($rep, 'owner')->create([
+        'email' => $email, 'stage' => 'completed', 'order_code' => 'SO-2', 'customer_code' => 'C-2',
+        'arrival' => '2027-03-01', 'departure' => '2027-03-07', 'price_cents' => 20000,
+        'payments' => [
+            ['label' => 'Deposit', 'status' => 'confirmed', 'amount_cents' => 15000, 'due' => '2027-02-20', 'confirmed_at' => '2027-02-22T12:00:00Z'],
+            ['label' => 'Balance', 'status' => 'confirmed', 'amount_cents' => 5000, 'due' => '2027-02-24'],
+            ['label' => 'Unconfirmed', 'status' => 'uploaded', 'amount_cents' => 9000],
+        ],
+        'travelers' => [['name' => 'jane doe', 'passport_number' => 'P124']],
+        'history' => [['at' => '2027-03-08T09:00:00Z', 'by' => 'Accounting', 'message' => 'Close completed.']],
+    ]);
+    $open = Trip::factory()->for($rep, 'owner')->create([
+        'email' => $email, 'stage' => 'quotation',
+        'history' => [['at' => '2027-04-08T09:00:00Z', 'by' => $rep->name, 'message' => 'Discussed the next trip.', 'followup' => ['channel' => 'Call']]],
+    ]);
+    $otherFile = Trip::factory()->for($other, 'owner')->create(['email' => $email, 'stage' => 'completed', 'order_code' => 'SO-OTHER']);
+    Trip::factory()->for($rep, 'owner')->create(['email' => $email, 'stage' => 'completed', 'order_code' => 'SO-DELETED'])->delete();
+
+    $this->actingAs($rep)->get(route('trips.index', ['view' => 'customers']))->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->component('Customers')->has('customers', 1)
+            ->where('customers.0.id', $last->id)->where('customers.0.code', 'C-1')
+            ->where('customers.0.trip_count', 2)->where('customers.0.total_paid_cents', 30000));
+
+    $this->get(route('trips.customer-profile', $last))->assertOk()
+        ->assertDontSee('private-payment.pdf')->assertDontSee('private-passport.pdf')
+        ->assertInertia(fn (Assert $page) => $page->component('CustomerProfile')
+            ->where('customer.timing.on_time', 1)
+            ->where('customer.timing.dated_payments', 2)
+            ->where('customer.timing.average_late_days', 2)
+            ->where('since', '2027-01-08T09:00:00Z')
+            ->has('confirmedTrips', 2)
+            ->where('confirmedTrips.0.id', $last->id)
+            ->where('confirmedTrips.1.id', $first->id)
+            ->where('confirmedTrips.1.closed_on', '2027-01-08T09:00:00Z')
+            ->has('openTrips', 1)->where('openTrips.0.id', $open->id)
+            ->has('payments', 3)->where('payments.0.days_late', null)->where('payments.1.days_late', 2)
+            ->has('companions', 1)->where('companions.0.passport_number', 'P124')
+            ->where('history.0.message', 'Discussed the next trip.')->where('history.0.is_followup', true));
+
+    $this->get(route('trips.customer-profile', $otherFile))->assertNotFound();
+    $this->get(route('trips.customer-profile', $open))->assertNotFound();
 });
 
 it('hides costs from sales and forbids unauthorized booking', function () {

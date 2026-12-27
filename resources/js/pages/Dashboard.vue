@@ -82,8 +82,8 @@ const flowNodes = [
         icon: "check",
         stages: ["pending_approval"],
     },
-    { label: "Client Accepted", owner: "Sales Rep", icon: "file", stages: ["approved"] },
-    { label: "Down Payment Confirmed", owner: "Accounting", icon: "card", stages: ["accepted"] },
+    { label: "Awaiting Client Acceptance", owner: "Sales Rep", icon: "file", stages: ["approved"] },
+    { label: "Awaiting Down Payment", owner: "Accounting", icon: "card", stages: ["accepted"] },
     { label: "Booking & Costs", owner: "Reservation", icon: "brief", stages: ["sales_order"] },
     { label: "Vendor Payments", owner: "Accounting", icon: "dollar", stages: ["booked"] },
     { label: "Confirmed Trip", owner: "Accounting", icon: "check", stages: ["completed"] },
@@ -244,7 +244,7 @@ const filter = (key: string) => {
                 </p>
             </section>
         </div>
-        <section v-if="gm" class="flow-card">
+        <section v-if="gm && pipeline.length > 0" class="flow-card">
             <h2>
                 <FlowIcon name="share" /> Trip workflow
                 <span class="hint">Live files by workflow step</span>

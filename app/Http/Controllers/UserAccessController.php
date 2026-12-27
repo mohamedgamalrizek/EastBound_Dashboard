@@ -8,6 +8,7 @@ use App\Models\User;
 use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
@@ -24,13 +25,19 @@ class UserAccessController extends Controller
     {
         Gate::authorize('users.view');
 
+        $actor = $request->user();
         $roles = AccessRole::orderBy('name')->get();
-        $assignable = $roles->filter(fn (AccessRole $role): bool => AccessMatrix::canManage($request->user(), $role));
+        $manageable = $roles->filter(fn (AccessRole $role): bool => AccessMatrix::canManage($actor, $role))->keyBy('key');
+        $canDelete = $actor->can('users.delete');
 
         return Inertia::render('Users', [
-            'users' => User::orderBy('name')->get(['id', 'name', 'email', 'role', 'team', 'active']),
+            'users' => User::orderBy('name')->get(['id', 'name', 'email', 'role', 'team', 'active'])
+                ->map(fn (User $user): array => [
+                    ...$user->toArray(),
+                    'can_delete' => $canDelete && ! $actor->is($user) && $manageable->has($user->role),
+                ]),
             'roles' => $roles->pluck('name', 'key'),
-            'assignableRoles' => $assignable->pluck('name', 'key'),
+            'assignableRoles' => $manageable->where('profile', '!=', 'b2b')->pluck('name', 'key'),
         ]);
     }
 
@@ -48,6 +55,7 @@ class UserAccessController extends Controller
         DB::transaction(function () use ($request, $user, $data): void {
             $role = AccessRole::where('key', $data['role'])->lockForUpdate()->firstOrFail();
             abort_unless(AccessMatrix::canManage($request->user(), $role), 403);
+            $this->ensureStaffRole($role);
             $user->forceFill([...$data, 'active' => true, 'email_verified_at' => now()])->save();
         });
 
@@ -86,9 +94,12 @@ class UserAccessController extends Controller
             $user = User::lockForUpdate()->findOrFail($user->id);
             $current = $roles->firstWhere('key', $user->role);
             abort_unless($current && AccessMatrix::canManage($request->user(), $current) && AccessMatrix::canManage($request->user(), $target), 403);
-            $adminKeys = $roles->filter(fn (AccessRole $role): bool => ! array_diff(AccessMatrix::ADMINISTRATION, AccessMatrix::grants($role)))->pluck('key');
-            if ($user->active && $adminKeys->contains($user->role) && (! $data['active'] || ! $adminKeys->contains($data['role'])) && ! User::where('active', true)->whereIn('role', $adminKeys)->where('id', '!=', $user->id)->exists()) {
-                throw ValidationException::withMessages(['role' => 'At least one active administrator must remain.']);
+            if ($target->key !== $current->key) {
+                $this->ensureStaffRole($target);
+            }
+            $adminKeys = $this->administratorRoles($roles);
+            if (! $data['active'] || ! $adminKeys->contains($data['role'])) {
+                $this->ensureAnotherAdministrator($user, $adminKeys, 'role');
             }
             $password = $data['password'] ?? null;
             unset($data['password']);
@@ -106,5 +117,50 @@ class UserAccessController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Account saved successfully.']);
 
         return back();
+    }
+
+    public function destroy(Request $request, User $user): RedirectResponse
+    {
+        Gate::authorize('users.delete');
+        abort_if($request->user()->is($user), 403, 'You cannot delete your own account.');
+
+        DB::transaction(function () use ($request, $user): void {
+            $roles = AccessRole::orderBy('id')->lockForUpdate()->get();
+            $user = User::lockForUpdate()->findOrFail($user->id);
+            $actor = User::find($request->user()->id);
+            $role = $roles->firstWhere('key', $user->role);
+            abort_unless($actor?->active && $actor->can('users.delete') && $role && AccessMatrix::canManage($actor, $role), 403);
+
+            $this->ensureAnotherAdministrator($user, $this->administratorRoles($roles), 'user');
+            $user->forceFill(['active' => false, 'remember_token' => null])->save();
+            $user->delete();
+        });
+
+        Inertia::flash('toast', ['type' => 'success', 'message' => 'Account deleted successfully.']);
+
+        return back();
+    }
+
+    private function ensureStaffRole(AccessRole $role): void
+    {
+        if ($role->profile === 'b2b') {
+            throw ValidationException::withMessages(['role' => 'Manage partner accounts from the B2B Partners page.']);
+        }
+    }
+
+    /** @param Collection<int, AccessRole> $roles
+     * @return Collection<int, string>
+     */
+    private function administratorRoles(Collection $roles): Collection
+    {
+        return $roles->filter(fn (AccessRole $role): bool => ! array_diff(AccessMatrix::ADMINISTRATION, AccessMatrix::grants($role)))->pluck('key');
+    }
+
+    /** @param Collection<int, string> $adminKeys */
+    private function ensureAnotherAdministrator(User $user, Collection $adminKeys, string $errorField): void
+    {
+        if ($user->active && $adminKeys->contains($user->role) && ! User::where('active', true)->whereIn('role', $adminKeys)->where('id', '!=', $user->id)->exists()) {
+            throw ValidationException::withMessages([$errorField => 'At least one active administrator must remain.']);
+        }
     }
 }

@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\AccessRole;
 use App\Models\Trip;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
@@ -10,17 +11,19 @@ it('completes the sales cycle and creates one order after confirming a proof', f
     $rep = User::factory()->create(['role' => 'rep']);
     $manager = User::factory()->create(['role' => 'manager']);
     $accountant = User::factory()->create(['role' => 'accounting']);
-    $trip = Trip::factory()->create();
+    $trip = Trip::factory()->create(['nationality' => 'Egyptian']);
     $url = route('trips.update', $trip);
     $this->actingAs($manager)->post($url, ['action' => 'assign', 'owner_id' => $rep->id])->assertRedirect();
     $this->actingAs($rep)->post($url, ['action' => 'save', 'price_cents' => 100001, 'program' => [['kind' => 'hotel', 'city' => 'Cairo', 'name' => 'Hotel', 'date' => '2027-06-01', 'end' => '2027-06-10', 'rooms' => '1 Double', 'pax' => 2]]])->assertRedirect();
     $this->post($url, ['action' => 'submit'])->assertRedirect();
     $this->actingAs($manager)->post($url, ['action' => 'return', 'note' => 'Please revise'])->assertRedirect();
     expect($trip->fresh()->stage)->toBe('changes');
-    $this->actingAs($rep)->post($url, ['action' => 'submit'])->assertRedirect();
+    $this->actingAs($rep)->post($url, ['action' => 'submit', 'price_cents' => 120001])
+        ->assertSessionHasNoErrors()->assertRedirect();
+    $this->assertDatabaseHas('trips', ['id' => $trip->id, 'stage' => 'pending_approval', 'price_cents' => 120001]);
     $this->actingAs($manager)->post($url, ['action' => 'approve'])->assertRedirect();
     $this->actingAs($rep)->post($url, ['action' => 'accept'])->assertRedirect();
-    expect(array_sum(array_column($trip->fresh()->payments, 'amount_cents')))->toBe(100001);
+    expect(array_sum(array_column($trip->fresh()->payments, 'amount_cents')))->toBe(120001);
     $this->post($url, ['action' => 'upload', 'payment' => 0, 'proof' => UploadedFile::fake()->create('receipt.pdf', 10, 'application/pdf')])->assertRedirect();
     $path = $trip->fresh()->payments[0]['proof'];
     Storage::disk('local')->assertExists($path);
@@ -32,6 +35,37 @@ it('completes the sales cycle and creates one order after confirming a proof', f
     $code = $trip->fresh()->order_code;
     $this->post($url, ['action' => 'confirm', 'payment' => 0])->assertConflict();
     expect($trip->fresh()->order_code)->toBe($code);
+});
+
+it('leaves the quotation returned when the revised price is invalid', function () {
+    $rep = User::factory()->create();
+    $trip = Trip::factory()->for($rep, 'owner')->create([
+        'stage' => 'changes', 'nationality' => 'Egyptian', 'price_cents' => 100000,
+        'manager_note' => 'Please revise the price.', 'program' => [['kind' => 'activity', 'name' => 'Tour']],
+    ]);
+
+    $this->actingAs($rep)->post(route('trips.update', $trip), ['action' => 'submit', 'price_cents' => 0])
+        ->assertSessionHasErrors('price_cents');
+
+    $this->assertDatabaseHas('trips', [
+        'id' => $trip->id, 'stage' => 'changes', 'price_cents' => 100000, 'manager_note' => 'Please revise the price.',
+    ]);
+});
+
+it('requires quotation edit permission to submit a revised price', function () {
+    $role = AccessRole::factory()->create([
+        'profile' => 'rep', 'matrix_permissions' => ['trips.file.view', 'trips.quotations.submit'],
+    ]);
+    $rep = User::factory()->create(['role' => $role->key]);
+    $trip = Trip::factory()->for($rep, 'owner')->create([
+        'stage' => 'changes', 'nationality' => 'Egyptian', 'price_cents' => 100000,
+        'program' => [['kind' => 'activity', 'name' => 'Tour']],
+    ]);
+
+    $this->actingAs($rep)->post(route('trips.update', $trip), ['action' => 'submit', 'price_cents' => 120000])
+        ->assertForbidden();
+
+    $this->assertDatabaseHas('trips', ['id' => $trip->id, 'stage' => 'changes', 'price_cents' => 100000]);
 });
 
 it('isolates representatives and excludes partner accounts', function () {
@@ -55,7 +89,7 @@ it('rejects unauthorized actions and invalid state transitions', function () {
 
 it('validates program dates and payment totals', function () {
     $rep = User::factory()->create();
-    $trip = Trip::factory()->create(['owner_id' => $rep->id]);
+    $trip = Trip::factory()->create(['owner_id' => $rep->id, 'nationality' => 'Egyptian']);
     $this->actingAs($rep)->post(route('trips.update', $trip), ['action' => 'save', 'price_cents' => 10000, 'program' => [['kind' => 'hotel', 'name' => 'Hotel', 'city' => 'Cairo', 'date' => '2027-05-01', 'end' => '2027-06-10', 'rooms' => 'Double', 'pax' => 2]]])->assertSessionHasErrors('program');
     $trip->forceFill(['stage' => 'accepted', 'price_cents' => 10000, 'payments' => [['label' => 'Deposit', 'amount_cents' => 10000, 'due' => '2027-05-01', 'status' => 'due']]])->save();
     $this->post(route('trips.update', $trip), ['action' => 'plan', 'payments' => [['label' => 'Deposit', 'amount_cents' => 9999, 'due' => '2027-05-01']]])->assertSessionHasErrors('payments');
@@ -108,6 +142,47 @@ it('updates due batches without modifying submitted or confirmed batches', funct
     expect($trip->fresh()->payments[2]['status'])->toBe('due');
 });
 
+it('removes a due batch before submitted payments and preserves their details', function () {
+    $rep = User::factory()->create();
+    $due = ['label' => 'Extra batch', 'amount_cents' => 1000, 'due' => '2027-04-01', 'status' => 'due'];
+    $uploaded = ['label' => 'Second batch', 'amount_cents' => 2000, 'due' => '2027-04-08', 'status' => 'uploaded', 'proof' => 'payment-proofs/receipt.pdf', 'proof_name' => 'receipt.pdf'];
+    $confirmed = ['label' => 'Third batch', 'amount_cents' => 3000, 'due' => '2027-04-14', 'status' => 'confirmed', 'confirmed_at' => '2027-04-14T12:00:00Z'];
+    $trip = Trip::factory()->for($rep, 'owner')->create([
+        'stage' => 'sales_order', 'order_code' => 'SO-1', 'price_cents' => 10000,
+        'payments' => [$due, $uploaded, $confirmed, ['label' => 'Final batch', 'amount_cents' => 4000, 'due' => '2027-04-20', 'status' => 'due']],
+    ]);
+    $revision = $this->actingAs($rep)->get(route('trips.show', $trip))->inertiaProps('trip.payment_revision');
+    $batches = [
+        ['label' => 'Second batch', 'amount_cents' => 2000, 'due' => '2027-04-08'],
+        ['label' => 'Third batch', 'amount_cents' => 3000, 'due' => '2027-04-14'],
+        ['label' => 'Final batch', 'amount_cents' => 5000, 'due' => '2027-04-20'],
+    ];
+
+    $this->post(route('trips.update', $trip), [
+        'action' => 'plan', 'payments' => $batches, 'payment_revision' => $revision, 'removed_payments' => [0],
+    ])->assertSessionHasNoErrors()->assertRedirect();
+
+    expect($trip->fresh()->payments)->toBe([$uploaded, $confirmed, [...$batches[2], 'status' => 'due']]);
+});
+
+it('rejects attempts to remove locked or missing payment batches', function (int $index) {
+    $rep = User::factory()->create();
+    $payments = [
+        ['label' => 'Deposit', 'amount_cents' => 3000, 'due' => '2027-04-01', 'status' => 'confirmed'],
+        ['label' => 'Second batch', 'amount_cents' => 2000, 'due' => '2027-04-08', 'status' => 'uploaded'],
+        ['label' => 'Final batch', 'amount_cents' => 5000, 'due' => '2027-04-14', 'status' => 'due'],
+    ];
+    $trip = Trip::factory()->for($rep, 'owner')->create(['stage' => 'sales_order', 'price_cents' => 10000, 'payments' => $payments]);
+    $revision = $this->actingAs($rep)->get(route('trips.show', $trip))->inertiaProps('trip.payment_revision');
+
+    $this->post(route('trips.update', $trip), [
+        'action' => 'plan', 'payment_revision' => $revision, 'removed_payments' => [$index],
+        'payments' => [['label' => 'Final batch', 'amount_cents' => 10000, 'due' => '2027-04-14']],
+    ])->assertSessionHasErrors('removed_payments');
+
+    expect($trip->fresh()->payments)->toBe($payments);
+})->with([0, 1, 3]);
+
 it('renders sales pages and keeps private storage paths out of responses', function () {
     $rep = User::factory()->create();
     $trip = Trip::factory()->create(['owner_id' => $rep->id, 'stage' => 'accepted', 'payments' => [['label' => 'Deposit', 'amount_cents' => 10000, 'due' => '2027-05-01', 'status' => 'uploaded', 'proof' => 'payment-proofs/secret.pdf']]]);
@@ -119,13 +194,68 @@ it('renders sales pages and keeps private storage paths out of responses', funct
 it('saves requirements only before submission and preserves program date consistency', function () {
     $rep = User::factory()->create();
     $trip = Trip::factory()->create(['owner_id' => $rep->id]);
-    $data = ['action' => 'requirements', 'destination' => 'Cairo', 'arrival' => '2027-06-01', 'departure' => '2027-06-10', 'price_cents' => 500000, 'budget_cents' => 600000, 'hotel_level' => '4 Stars Superior', 'notes' => 'Early check-in'];
+    $data = ['action' => 'requirements', 'destination' => 'Cairo', 'arrival' => '2027-06-01', 'departure' => '2027-06-10', 'price_cents' => 500000, 'budget_cents' => 600000, 'hotel_level' => '4 Stars Superior', 'nationality' => 'Egyptian', 'notes' => 'Early check-in'];
     $this->actingAs($rep)->post(route('trips.update', $trip), $data)->assertRedirect();
     expect($trip->fresh()->budget_cents)->toBe(600000)->and($trip->fresh()->hotel_level)->toBe('4 Stars Superior');
+    $this->assertDatabaseHas('trips', ['id' => $trip->id, 'nationality' => 'Egyptian']);
     $trip->forceFill(['program' => [['date' => '2027-06-02', 'end' => '2027-06-04']]])->save();
     $this->post(route('trips.update', $trip), [...$data, 'arrival' => '2027-06-03'])->assertSessionHasErrors('arrival');
     $trip->forceFill(['stage' => 'pending_approval'])->save();
     $this->post(route('trips.update', $trip), $data)->assertSessionHasErrors('action');
+});
+
+it('saves and displays the lead nationality after acceptance without editing locked requirements', function () {
+    $rep = User::factory()->create();
+    $trip = Trip::factory()->for($rep, 'owner')->create([
+        'stage' => 'accepted',
+        'country' => 'Germany',
+        'destination' => 'Cairo',
+    ]);
+    $url = route('trips.update', $trip);
+
+    $this->actingAs($rep)->post($url, [
+        'action' => 'requirements', 'nationality' => 'مصرية',
+    ])->assertSessionHasNoErrors()->assertRedirect();
+
+    $this->assertDatabaseHas('trips', [
+        'id' => $trip->id, 'nationality' => 'مصرية', 'country' => 'Germany', 'destination' => 'Cairo',
+    ]);
+    $this->get(route('trips.show', $trip))->assertOk()
+        ->assertInertia(fn ($page) => $page->where('trip.nationality', 'مصرية'));
+});
+
+it('requires a saved nationality before advancing the lead', function (string $stage, string $action, string $role) {
+    $rep = User::factory()->create();
+    $user = $role === 'rep' ? $rep : User::factory()->create(['role' => $role]);
+    $trip = Trip::factory()->for($rep, 'owner')->create(['stage' => $stage]);
+
+    $this->actingAs($user)->post(route('trips.update', $trip), [
+        'action' => $action, 'nationality' => 'Egyptian',
+    ])->assertSessionHasErrors('nationality');
+
+    $this->assertDatabaseHas('trips', [
+        'id' => $trip->id, 'stage' => $stage, 'nationality' => null, 'order_code' => null,
+    ]);
+})->with([
+    'save the program' => ['new', 'save', 'rep'],
+    'submit the quotation' => ['quotation', 'submit', 'rep'],
+    'approve the quotation' => ['pending_approval', 'approve', 'manager'],
+    'open the payment plan' => ['approved', 'accept', 'rep'],
+    'create a sales order' => ['accepted', 'confirm', 'accounting'],
+]);
+
+it('rejects an invalid or blank nationality after acceptance', function () {
+    $rep = User::factory()->create();
+    $trip = Trip::factory()->for($rep, 'owner')->create(['stage' => 'accepted', 'nationality' => 'Egyptian']);
+    $url = route('trips.update', $trip);
+
+    $this->actingAs($rep)->post($url, ['action' => 'requirements', 'nationality' => str_repeat('a', 101)])
+        ->assertSessionHasErrors('nationality');
+    $this->assertDatabaseHas('trips', ['id' => $trip->id, 'nationality' => 'Egyptian']);
+
+    $this->post($url, ['action' => 'requirements', 'nationality' => '   '])
+        ->assertSessionHasErrors('nationality');
+    $this->assertDatabaseHas('trips', ['id' => $trip->id, 'nationality' => 'Egyptian']);
 });
 
 it('creates a lead with all trip requirements and exposes its separate interest', function (string $role) {

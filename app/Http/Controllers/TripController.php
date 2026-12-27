@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\CustomerProfiles;
 use App\Models\AccessRole;
 use App\Models\CompanyExpense;
 use App\Models\Hotel;
@@ -38,12 +39,18 @@ class TripController extends Controller
         }
     }
 
-    public function index(Request $request): Response
+    public function index(Request $request, CustomerProfiles $customers): Response
     {
         $this->access($request);
         $view = $request->string('view', 'leads')->toString();
         abort_unless(in_array($view, ['reservations', 'confirmed', 'leads', 'lost', 'assign', 'quotations', 'approvals', 'customers', 'orders', 'payments'], true), 403);
         Gate::authorize('trips.'.$view.'.view');
+        if ($view === 'customers') {
+            return Inertia::render('Customers', [
+                'customers' => $customers->summaries($request->user()),
+                'view' => $view,
+            ]);
+        }
         $query = Trip::with('owner:id,name,team')->select(['id', 'owner_id', 'name', 'email', 'phone', 'language', 'country', 'website', 'source', 'adults', 'children', 'departure', 'destination', 'interest', 'arrival', 'stage', 'price_cents', 'order_code', 'customer_code']);
         if ($request->user()->workflowRole() === 'rep') {
             $query->where('owner_id', $request->user()->id);
@@ -55,7 +62,7 @@ class TripController extends Controller
                 ->orderByRaw('case when stage = ? then 0 else 1 end', ['sales_order'])
                 ->orderByRaw('case when stage = ? then arrival end', ['sales_order']);
         }
-        if (in_array($view, ['confirmed', 'customers'], true)) {
+        if ($view === 'confirmed') {
             $query->where('stage', 'completed');
         }
         if ($view === 'assign') {
@@ -70,7 +77,7 @@ class TripController extends Controller
         if ($view === 'approvals') {
             $query->where('stage', 'pending_approval');
         }
-        if (in_array($view, ['orders', 'customers'], true)) {
+        if ($view === 'orders') {
             $query->whereNotNull('order_code');
         }
         if ($view === 'quotations') {
@@ -107,7 +114,6 @@ class TripController extends Controller
             $row['all_paid'] = $trip->stage === 'booked' && $this->allPaid($trip);
             $row['can_delete_lead'] = $view === 'assign' && $request->user()->can('trips.leads.delete') && $trip->canMoveToLeadTrash();
             $row['received_cents'] = $payments->where('status', 'confirmed')->sum('amount_cents');
-            $row['customer_since'] = $payments->where('status', 'confirmed')->min('confirmed_at');
             $row['last_activity'] = collect($trip->history ?? [])->last()['at'] ?? null;
             if ($request->user()->can('seeCost')) {
                 $row['cost_cents'] = $program->where('status', 'booked')->sum('cost_cents');
@@ -125,6 +131,43 @@ class TripController extends Controller
             'trips' => $rows, 'view' => $view,
             'reps' => $view === 'assign' ? User::whereIn('role', AccessRole::keysFor('rep'))->where('active', true)->get(['id', 'name', 'team']) : [],
             'recent' => $view === 'assign' ? Trip::with('owner:id,name,team')->whereNotNull('assigned_at')->latest('assigned_at')->limit(5)->get(['id', 'name', 'owner_id', 'stage']) : [],
+        ]);
+    }
+
+    public function customerProfile(Request $request, Trip $trip, CustomerProfiles $customers): Response
+    {
+        Gate::authorize('trips.customers.view');
+        Gate::authorize('trips.file.view');
+        $this->access($request, $trip);
+        abort_unless($trip->stage === 'completed', 404);
+
+        return Inertia::render('CustomerProfile', [
+            ...$customers->profile($request->user(), $trip),
+            'view' => 'customers',
+        ]);
+    }
+
+    public function followups(Request $request): Response
+    {
+        $user = $request->user();
+        abort_unless($user->canViewLeadFollowUps(), 403);
+
+        $leads = Trip::openForFollowUps($user)->with('owner:id,name,team')->orderBy('id')
+            ->get(['id', 'name', 'phone', 'interest', 'owner_id', 'stage', 'history'])
+            ->map(fn (Trip $trip): array => [
+                'id' => $trip->id,
+                'name' => $trip->name,
+                'phone' => $trip->phone,
+                'interest' => $trip->interest,
+                'owner' => $trip->owner,
+                'stage' => $trip->stage,
+                'latest_followup' => $trip->latestFollowUp(),
+            ]);
+
+        return Inertia::render('FollowUps', [
+            'leads' => $leads,
+            'today' => now()->toDateString(),
+            'showOwner' => $user->workflowRole() !== 'rep',
         ]);
     }
 
@@ -210,6 +253,7 @@ class TripController extends Controller
         }, $trip->payments ?? []);
         $data['payment_revision'] = $this->paymentRevision($trip);
         $data['payment_today'] = now()->toDateString();
+        $data['followup_open'] = $trip->canTrackFollowUps();
         if (! $request->user()->can('seePlan')) {
             $data['payments'] = [];
         }
@@ -264,9 +308,15 @@ class TripController extends Controller
             ];
             abort_unless(isset($abilities[$action]), 422);
             Gate::authorize($abilities[$action]);
-            $allowed = ['travelers' => ['new', 'quotation', 'changes', 'pending_approval', 'approved', 'accepted', 'sales_order', 'booked'], 'passport' => ['new', 'quotation', 'changes', 'pending_approval', 'approved', 'accepted', 'sales_order', 'booked'], 'verify' => ['new', 'quotation', 'changes', 'pending_approval', 'approved', 'accepted', 'sales_order', 'booked'], 'requirements' => ['new', 'quotation', 'changes'], 'book' => ['sales_order'], 'installments' => ['sales_order', 'booked'], 'pay' => ['sales_order', 'booked'], 'close' => ['booked'], 'assign' => ['new', 'quotation', 'changes'], 'save' => ['new', 'quotation', 'changes'], 'save_template' => ['new', 'quotation', 'changes'], 'submit' => ['quotation', 'changes'], 'approve' => ['pending_approval'], 'return' => ['pending_approval'], 'accept' => ['approved'], 'plan' => ['accepted', 'sales_order', 'booked'], 'upload' => ['accepted', 'sales_order', 'booked'], 'confirm' => ['accepted', 'sales_order', 'booked'], 'reject' => ['accepted', 'sales_order', 'booked'], 'followup' => ['new', 'quotation', 'changes', 'pending_approval', 'approved', 'accepted', 'sales_order'], 'lose' => ['new', 'quotation', 'changes', 'pending_approval', 'approved', 'accepted'], 'reopen' => ['lost']];
+            $editableRequirementsStages = ['new', 'quotation', 'changes'];
+            $allowed = ['travelers' => ['new', 'quotation', 'changes', 'pending_approval', 'approved', 'accepted', 'sales_order', 'booked'], 'passport' => ['new', 'quotation', 'changes', 'pending_approval', 'approved', 'accepted', 'sales_order', 'booked'], 'verify' => ['new', 'quotation', 'changes', 'pending_approval', 'approved', 'accepted', 'sales_order', 'booked'], 'requirements' => [...$editableRequirementsStages, 'pending_approval', 'approved', 'accepted', 'sales_order', 'booked'], 'book' => ['sales_order'], 'installments' => ['sales_order', 'booked'], 'pay' => ['sales_order', 'booked'], 'close' => ['booked'], 'assign' => ['new', 'quotation', 'changes'], 'save' => ['new', 'quotation', 'changes'], 'save_template' => ['new', 'quotation', 'changes'], 'submit' => ['quotation', 'changes'], 'approve' => ['pending_approval'], 'return' => ['pending_approval'], 'accept' => ['approved'], 'plan' => ['accepted', 'sales_order', 'booked'], 'upload' => ['accepted', 'sales_order', 'booked'], 'confirm' => ['accepted', 'sales_order', 'booked'], 'reject' => ['accepted', 'sales_order', 'booked'], 'followup' => ['new', 'quotation', 'changes', 'pending_approval', 'approved', 'accepted', 'sales_order'], 'lose' => ['new', 'quotation', 'changes', 'pending_approval', 'approved', 'accepted'], 'reopen' => ['lost']];
             if (! in_array($trip->stage, $allowed[$action], true)) {
                 throw ValidationException::withMessages(['action' => 'This action is not available at the current stage.']);
+            }
+            $advancesLead = in_array($action, ['save', 'submit', 'approve', 'accept'], true)
+                || ($action === 'confirm' && ! $trip->order_code);
+            if ($advancesLead && blank($trip->nationality)) {
+                throw ValidationException::withMessages(['nationality' => 'Save the lead nationality in Trip requirements before continuing.']);
             }
             if (in_array($action, ['book', 'installments', 'pay'], true)) {
                 $input = $request->validate(['line' => 'required|integer|min:0']);
@@ -313,6 +363,7 @@ class TripController extends Controller
                     throw ValidationException::withMessages(['action' => 'The trip must be over, all customer payments confirmed, and all vendor bills paid before closing.']);
                 }
                 $trip->stage = 'completed';
+                $trip->customer_code ??= 'C-'.$trip->id;
             }
             if ($action === 'travelers') {
                 $data = $request->validate(['travelers' => 'required|array|min:1|max:100', 'travelers.*' => 'array:id,name,relation,age,phone,nationality,passport_number,passport_expiry,notes', 'travelers.*.id' => 'nullable|uuid|distinct', 'travelers.*.name' => 'required|string|max:255', 'travelers.*.relation' => ['required', Rule::in(['Main client', 'Spouse', 'Child', 'Companion'])], 'travelers.*.age' => 'required|integer|min:0|max:110', 'travelers.*.phone' => 'nullable|string|max:50', 'travelers.*.nationality' => 'nullable|string|max:100', 'travelers.*.passport_number' => 'nullable|string|max:100', 'travelers.*.passport_expiry' => 'nullable|date_format:Y-m-d', 'travelers.*.notes' => 'nullable|string|max:2000']);
@@ -351,18 +402,25 @@ class TripController extends Controller
                 $trip->travelers = $travelers;
             }
             if ($action === 'requirements') {
-                $data = $request->validate(['interest' => 'nullable|string|max:255', 'destination' => 'required|string|max:255', 'arrival' => 'required|date_format:Y-m-d', 'departure' => 'required|date_format:Y-m-d|after:arrival', 'price_cents' => 'sometimes|required|integer|min:0|max:100000000000', 'budget_cents' => 'required|integer|min:0|max:100000000000', 'hotel_level' => ['required', Rule::in(['5 Stars Luxury', '4 Stars Superior', 'Boutique / Nile Cruise'])], 'notes' => 'nullable|string|max:10000']);
-                $data += $request->validate([
-                    'itinerary' => 'sometimes|array|list|max:365',
-                    'itinerary.*' => 'array:city,title,description,meals',
-                    'itinerary.*.city' => 'present|nullable|string|max:150',
-                    'itinerary.*.title' => 'present|nullable|string|max:255',
-                    'itinerary.*.description' => 'present|nullable|string|max:5000',
-                    'itinerary.*.meals' => 'present|nullable|string|max:255',
-                ]);
-                foreach ($trip->program ?? [] as $line) {
-                    if ($line['date'] < $data['arrival'] || $line['date'] > $data['departure'] || (! empty($line['end']) && $line['end'] > $data['departure'])) {
-                        throw ValidationException::withMessages(['arrival' => 'Trip dates must contain all existing program services.']);
+                $requirementsEditable = in_array($trip->stage, $editableRequirementsStages, true);
+                if (! $requirementsEditable && $request->except(['action', 'nationality', '_token']) !== []) {
+                    throw ValidationException::withMessages(['action' => 'Only nationality can be updated at the current stage.']);
+                }
+                $data = $request->validate(['nationality' => 'required|string|max:100']);
+                if ($requirementsEditable) {
+                    $data += $request->validate(['interest' => 'nullable|string|max:255', 'destination' => 'required|string|max:255', 'arrival' => 'required|date_format:Y-m-d', 'departure' => 'required|date_format:Y-m-d|after:arrival', 'price_cents' => 'sometimes|required|integer|min:0|max:100000000000', 'budget_cents' => 'required|integer|min:0|max:100000000000', 'hotel_level' => ['required', Rule::in(['5 Stars Luxury', '4 Stars Superior', 'Boutique / Nile Cruise'])], 'notes' => 'nullable|string|max:10000']);
+                    $data += $request->validate([
+                        'itinerary' => 'sometimes|array|list|max:365',
+                        'itinerary.*' => 'array:city,title,description,meals',
+                        'itinerary.*.city' => 'present|nullable|string|max:150',
+                        'itinerary.*.title' => 'present|nullable|string|max:255',
+                        'itinerary.*.description' => 'present|nullable|string|max:5000',
+                        'itinerary.*.meals' => 'present|nullable|string|max:255',
+                    ]);
+                    foreach ($trip->program ?? [] as $line) {
+                        if ($line['date'] < $data['arrival'] || $line['date'] > $data['departure'] || (! empty($line['end']) && $line['end'] > $data['departure'])) {
+                            throw ValidationException::withMessages(['arrival' => 'Trip dates must contain all existing program services.']);
+                        }
                     }
                 }
                 $trip->forceFill($data);
@@ -434,6 +492,12 @@ class TripController extends Controller
                 ]);
             }
             if ($action === 'submit') {
+                if ($request->has('price_cents')) {
+                    Gate::authorize('trips.quotations.update');
+                    $trip->forceFill($request->validate([
+                        'price_cents' => 'required|integer|min:1|max:100000000000',
+                    ]));
+                }
                 if (! $trip->owner_id || ! $trip->program || $trip->price_cents < 1) {
                     throw ValidationException::withMessages(['action' => 'Assign a rep and save a complete program and price first.']);
                 }
@@ -450,6 +514,9 @@ class TripController extends Controller
                 $trip->record($request->user(), $note);
             }
             if ($action === 'followup') {
+                if (! $trip->canTrackFollowUps()) {
+                    throw ValidationException::withMessages(['action' => 'Follow-ups are available for assigned leads before the down payment is confirmed.']);
+                }
                 $data = $request->validate([
                     'note' => 'required|string|max:5000',
                     'channel' => ['nullable', Rule::in(['Call', 'WhatsApp', 'Email', 'Meeting'])],
@@ -481,19 +548,35 @@ class TripController extends Controller
                 ];
                 $trip->stage = 'accepted';
             }
-            if (in_array($action, ['plan', 'upload', 'confirm', 'reject'], true) && $request->has('payment_revision')) {
+            if (in_array($action, ['plan', 'upload', 'confirm', 'reject'], true)
+                && ($request->has('payment_revision') || ($action === 'plan' && $request->has('removed_payments')))) {
                 $revision = $request->validate(['payment_revision' => 'required|string|size:64'])['payment_revision'];
                 if ($revision !== $this->paymentRevision($trip)) {
                     throw ValidationException::withMessages(['payment' => 'Payments changed. Review the updated payment plan and try again.']);
                 }
             }
             if ($action === 'plan') {
-                $data = $request->validate(['payments' => 'required|array|list|min:1|max:30', 'payments.*' => 'array:label,amount_cents,due', 'payments.*.label' => 'required|string|max:100', 'payments.*.amount_cents' => 'required|integer|min:1', 'payments.*.due' => 'required|date_format:Y-m-d']);
+                $data = $request->validate([
+                    'payments' => 'required|array|list|min:1|max:30',
+                    'payments.*' => 'array:label,amount_cents,due',
+                    'payments.*.label' => 'required|string|max:100',
+                    'payments.*.amount_cents' => 'required|integer|min:1',
+                    'payments.*.due' => 'required|date_format:Y-m-d',
+                    'removed_payments' => 'sometimes|array|list|max:30',
+                    'removed_payments.*' => 'required|integer|min:0|distinct',
+                ]);
                 if (array_sum(array_column($data['payments'], 'amount_cents')) !== $trip->price_cents) {
                     throw ValidationException::withMessages(['payments' => 'Payment amounts must equal the trip price.']);
                 }
+                $remainingPayments = $trip->payments ?? [];
+                foreach ($data['removed_payments'] ?? [] as $index) {
+                    if (($remainingPayments[$index]['status'] ?? null) !== 'due') {
+                        throw ValidationException::withMessages(['removed_payments' => 'Only existing due batches can be removed.']);
+                    }
+                    unset($remainingPayments[$index]);
+                }
                 $payments = array_map(fn (array $payment): array => [...$payment, 'amount_cents' => (int) $payment['amount_cents'], 'status' => 'due'], $data['payments']);
-                foreach ($trip->payments ?? [] as $index => $existing) {
+                foreach (array_values($remainingPayments) as $index => $existing) {
                     if ($existing['status'] === 'due') {
                         continue;
                     }
@@ -529,7 +612,6 @@ class TripController extends Controller
                         $payments[$index]['confirmed_at'] = now()->toIso8601String();
                         if (! $trip->order_code) {
                             $trip->order_code = 'SO-'.now()->format('Y').'-'.$trip->id;
-                            $trip->customer_code = 'C-'.$trip->id;
                             $trip->invoice_code = 'INV-'.now()->format('Y').'-'.$trip->id;
                             $trip->stage = 'sales_order';
                         }

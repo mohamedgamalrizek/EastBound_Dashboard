@@ -18,6 +18,7 @@ const props = defineProps<{
         stage: string;
         price_cents: number;
         order_code: string | null;
+        nationality: string | null;
         payments: Payment[] | null;
         payment_revision: string;
         payment_today: string;
@@ -46,6 +47,7 @@ const plan = useForm({
     action: 'plan',
     payment_revision: props.trip.payment_revision,
     payments: batches(),
+    removed_payments: [] as number[],
 });
 const action = useForm({
     action: '',
@@ -53,12 +55,17 @@ const action = useForm({
     payment: 0,
     proof: null as File | null,
 });
+function resetPlan() {
+    plan.defaults({
+        payment_revision: props.trip.payment_revision,
+        payments: batches(),
+        removed_payments: [],
+    });
+    plan.reset();
+}
 watch(
-    () => props.trip.payment_revision,
-    (revision) => {
-        plan.defaults({ payment_revision: revision, payments: batches() });
-        plan.reset();
-    },
+    [() => props.trip.id, () => props.trip.payment_revision],
+    resetPlan,
 );
 
 const received = computed(() =>
@@ -81,6 +88,9 @@ const valid = computed(() =>
 );
 const busy = computed(() => plan.processing || action.processing);
 const paymentActionDisabled = computed(() => busy.value || plan.isDirty);
+const requiresNationality = computed(
+    () => !props.trip.order_code && !props.trip.nationality?.trim(),
+);
 const moneyFormat = new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
@@ -107,9 +117,15 @@ function formatDate(
     return Number.isFinite(date) ? format.format(date) : '—';
 }
 
+const remainingPayments = computed(() =>
+    (props.trip.payments ?? [])
+        .map((payment, index) => ({ payment, index }))
+        .filter(({ index }) => !plan.removed_payments.includes(index)),
+);
 const rows = computed(() =>
     plan.payments.map((batch, index) => {
-        const payment = props.trip.payments?.[index];
+        const saved = remainingPayments.value[index];
+        const payment = saved?.payment;
         const status = payment?.status ?? 'due';
         const overdue =
             status === 'due' &&
@@ -127,7 +143,13 @@ const rows = computed(() =>
                     ? { label: 'Overdue', color: 'red' }
                     : { label: 'Due', color: 'amber' };
 
-        return { batch, payment, status, badge };
+        return {
+            batch,
+            payment,
+            paymentIndex: saved?.index ?? index,
+            status,
+            badge,
+        };
     }),
 );
 
@@ -136,7 +158,10 @@ async function savePlan() {
     if (busy.value || !plan.isDirty || difference.value !== 0 || !valid.value)
         return;
     action.clearErrors();
-    plan.post(update.url(props.trip.id), { preserveScroll: true });
+    plan.post(update.url(props.trip.id), {
+        preserveScroll: true,
+        onSuccess: resetPlan,
+    });
 }
 function changeAmount(batch: Batch, event: Event) {
     const amount = (event.target as HTMLInputElement).valueAsNumber;
@@ -149,6 +174,19 @@ function addBatch() {
         amount_cents: 0,
         due: dateAfter(props.trip.payment_today, 14),
     });
+}
+function removeBatch(index: number) {
+    if (!editable.value || busy.value || rows.value[index]?.status !== 'due') {
+        return;
+    }
+
+    const saved = remainingPayments.value[index];
+    if (saved) {
+        plan.removed_payments.push(saved.index);
+    }
+    plan.payments.splice(index, 1);
+    plan.clearErrors();
+    savePlan();
 }
 function submitPayment(
     name: 'upload' | 'confirm' | 'reject',
@@ -210,9 +248,10 @@ function uploadProof(index: number, event: Event) {
                     <tbody>
                         <tr
                             v-for="(
-                                { batch, payment, status, badge }, index
+                                { batch, payment, paymentIndex, status, badge },
+                                index
                             ) in rows"
-                            :key="index"
+                            :key="payment ? paymentIndex : `draft-${index}`"
                         >
                             <td>
                                 <input
@@ -263,7 +302,7 @@ function uploadProof(index: number, event: Event) {
                                         :href="
                                             proof.url({
                                                 trip: trip.id,
-                                                payment: index,
+                                                payment: paymentIndex,
                                             })
                                         "
                                         class="payment-proof"
@@ -313,14 +352,16 @@ function uploadProof(index: number, event: Event) {
                                         <button
                                             v-if="can('trips.payments.confirm')"
                                             class="flow-button payment-button payment-confirm"
-                                            :disabled="paymentActionDisabled"
+                                            :disabled="paymentActionDisabled || requiresNationality"
                                             :title="
-                                                trip.order_code
+                                                requiresNationality
+                                                    ? 'Save nationality in Trip requirements first'
+                                                    : trip.order_code
                                                     ? 'Confirms the money arrived'
                                                     : 'Confirms the money arrived and moves the file to Sales Orders'
                                             "
                                             @click="
-                                                submitPayment('confirm', index)
+                                                submitPayment('confirm', paymentIndex)
                                             "
                                         >
                                             ✓ Done
@@ -333,7 +374,7 @@ function uploadProof(index: number, event: Event) {
                                             class="flow-button payment-button payment-reject"
                                             :disabled="paymentActionDisabled"
                                             @click="
-                                                submitPayment('reject', index)
+                                                submitPayment('reject', paymentIndex)
                                             "
                                         >
                                             Reject
@@ -359,9 +400,19 @@ function uploadProof(index: number, event: Event) {
                                                 status !== 'due' ||
                                                 trip.stage === 'completed'
                                             "
-                                            @change="uploadProof(index, $event)"
+                                            @change="uploadProof(paymentIndex, $event)"
                                         />
                                     </label>
+                                    <button
+                                        v-if="editable && status === 'due'"
+                                        type="button"
+                                        class="flow-button payment-button"
+                                        :aria-label="`Remove batch: ${batch.label}`"
+                                        :disabled="busy"
+                                        @click="removeBatch(index)"
+                                    >
+                                        <FlowIcon name="trash" :size="14" /> Remove
+                                    </button>
                                 </div>
                             </td>
                         </tr>
@@ -375,7 +426,10 @@ function uploadProof(index: number, event: Event) {
                     <b>{{ money(Math.max(0, trip.price_cents - received)) }}</b>
                     <div v-if="difference" class="payment-warning">
                         Plan differs from the selling price by
-                        {{ money(difference) }}
+                        {{ money(difference) }}.
+                        <template v-if="plan.removed_payments.length">
+                            Adjust the remaining batches to save the plan.
+                        </template>
                     </div>
                     <div
                         v-else-if="plan.isDirty && !valid"

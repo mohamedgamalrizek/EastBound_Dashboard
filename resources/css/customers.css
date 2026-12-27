@@ -1,0 +1,46 @@
+.customer-workspace .customer-breadcrumbs {
+    margin-bottom: 6px;
+    color: #6b7280;
+    font-size: 12.5px;
+}
+.customer-workspace .customer-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+.customer-workspace .customer-heading h1 {
+    margin: 0;
+    line-height: 1.2;
+}
+.customer-workspace .customer-heading .sales-badge {
+    vertical-align: middle;
+}
+.customer-workspace .flow-button {
+    white-space: nowrap;
+}
+.customer-workspace .small-button {
+    min-height: 30px;
+    padding: 5px 11px;
+    font-size: 12px;
+}
+.customer-workspace .sales-badge {
+    border-radius: 999px;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+.customer-workspace .flow-table th {
+    white-space: nowrap;
+}
+.customer-workspace .flow-table td {
+    vertical-align: middle;
+}
+.customer-workspace .flow-table .amount {
+    text-align: right;
+    white-space: nowrap;
+}
+.customer-workspace .small {
+    font-size: 12px;
+}

@@ -220,7 +220,7 @@ function submit() {
     position: fixed;
     inset: 0;
     z-index: 80;
-    background: #10182799;
+    background: var(--flow-backdrop);
     display: grid;
     place-items: center;
     padding: 24px;

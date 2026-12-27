@@ -1479,7 +1479,7 @@ small {
 .b2b-overlay {
     position: fixed;
     inset: 0;
-    background: #10182799;
+    background: var(--flow-backdrop);
     z-index: 80;
     display: grid;
     place-items: center;

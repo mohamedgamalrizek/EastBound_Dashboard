@@ -2,14 +2,18 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Arr;
 
 class Trip extends Model
 {
     use HasFactory, SoftDeletes;
+
+    public const FOLLOW_UP_STAGES = ['new', 'quotation', 'changes', 'pending_approval', 'approved', 'accepted'];
 
     protected $hidden = ['api_request_key', 'api_request_hash'];
 
@@ -28,7 +32,26 @@ class Trip extends Model
 
     public function owner(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'owner_id');
+        return $this->belongsTo(User::class, 'owner_id')->withTrashed();
+    }
+
+    public function canTrackFollowUps(): bool
+    {
+        return $this->owner_id !== null && $this->order_code === null
+            && in_array($this->stage, self::FOLLOW_UP_STAGES, true);
+    }
+
+    public function scopeOpenForFollowUps(Builder $query, User $user): Builder
+    {
+        return $query->whereNotNull('owner_id')->whereNull('order_code')
+            ->whereIn('stage', self::FOLLOW_UP_STAGES)
+            ->when($user->workflowRole() === 'rep', fn (Builder $trips): Builder => $trips->where('owner_id', $user->id));
+    }
+
+    /** @return array{at: string, by: string, message: string, followup: array{channel?: ?string, outcome?: ?string, next_date?: ?string, next_step?: ?string}}|null */
+    public function latestFollowUp(): ?array
+    {
+        return Arr::last($this->history ?? [], fn (array $entry): bool => isset($entry['followup']));
     }
 
     /** @param array<string, mixed> $details */

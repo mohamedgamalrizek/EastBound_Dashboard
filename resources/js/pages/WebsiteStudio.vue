@@ -1625,8 +1625,8 @@ function moveRow(rowIndex: number, offset: number) {
     overflow: auto;
     margin-top: 10px;
     padding: 14px;
-    background: #19243a;
-    color: #eef4ff;
+    background: #fff1f2;
+    color: #7c1117;
     border-radius: 8px;
     font-size: 12px;
 }

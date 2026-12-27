@@ -43,7 +43,7 @@ export type FinanceTrip = {
     order_code: string;
     invoice_code: string;
     invoice_date: string | null;
-    customer_code: string;
+    customer_code: string | null;
     program: Service[] | null;
     payments: Payment[];
     extras?: {

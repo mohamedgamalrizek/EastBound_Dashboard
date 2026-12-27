@@ -67,7 +67,7 @@ return [
         'system.integrations' => ['Lead API integration', ['view' => ['@manageSettings', 'ceo'], 'reveal' => 'manageSettings', 'rotate' => 'manageSettings', 'revoke' => 'manageSettings']],
     ],
     'Accounts & personal settings' => [
-        'users' => ['Users', ['view' => 'manageUsers', 'create' => 'manageUsers', 'update' => 'manageUsers']],
+        'users' => ['Users', ['view' => 'manageUsers', 'create' => 'manageUsers', 'update' => 'manageUsers', 'delete' => 'manageUsers']],
         'roles' => ['Roles & Permissions', ['view' => 'manageUsers', 'create' => 'manageUsers', 'update' => 'manageUsers', 'delete' => 'manageUsers']],
         'account.profile' => ['Personal profile', ['view' => '*', 'update' => '*', 'delete' => '*']],
         'account.security' => ['Personal security', ['view' => '*', 'update' => '*']],

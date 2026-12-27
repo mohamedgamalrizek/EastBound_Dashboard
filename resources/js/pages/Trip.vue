@@ -13,6 +13,9 @@ import TripReservation from '@/components/TripReservation.vue';
 import TripTravelers from '@/components/TripTravelers.vue';
 import FlowIcon from '@/components/FlowIcon.vue';
 import FlowStage from '@/components/FlowStage.vue';
+import FollowUpOutcome from '@/components/FollowUpOutcome.vue';
+import LeadFollowUpEditor from '@/components/LeadFollowUpEditor.vue';
+import { formatFollowUpDate, type LeadFollowUp } from '@/lib/leadFollowUps';
 import { Head, useForm, usePage } from '@inertiajs/vue3';
 import { computed, watch, ref, onMounted, onUnmounted } from 'vue';
 import { update } from '@/routes/trips';
@@ -78,6 +81,7 @@ type Trip = {
         passport_name?: string;
     }[];
     country: string | null;
+    nationality: string | null;
     website: string | null;
     source: string | null;
     language: string;
@@ -104,6 +108,7 @@ type Trip = {
     payments: Payment[] | null;
     payment_revision: string;
     payment_today: string;
+    followup_open: boolean;
     notes: string | null;
     manager_note: string | null;
     order_code: string | null;
@@ -113,12 +118,7 @@ type Trip = {
         at: string;
         by: string;
         message: string;
-        followup?: {
-            channel?: string;
-            outcome?: string;
-            next_date?: string;
-            next_step?: string;
-        };
+        followup?: LeadFollowUp['followup'];
         lost?: { reason: string; note?: string };
     }[];
 };
@@ -294,11 +294,23 @@ const requirementsEditable = computed(
         can('trips.file.update') &&
         ['new', 'quotation', 'changes'].includes(props.trip.stage),
 );
+const nationalityEditable = computed(
+    () =>
+        requirementsEditable.value ||
+        (can('trips.file.update') &&
+            ['pending_approval', 'approved', 'accepted', 'sales_order', 'booked'].includes(
+                props.trip.stage,
+            )),
+);
+const hasNationality = computed(() => !!props.trip.nationality?.trim());
 const program = useForm({
     action: 'save',
     price_cents: props.trip.price_cents,
     program: copyTripProgram(props.trip.program),
 });
+const programServicesDirty = computed(
+    () => JSON.stringify(program.program) !== JSON.stringify(props.trip.program ?? []),
+);
 const catalogCosts = computed(() => editable.value ? program.program.map(quoteCatalogCost) : []);
 const templateForm = useForm({
     action: 'save_template',
@@ -309,6 +321,7 @@ const requirements = useForm({
     action: 'requirements',
     destination: props.trip.destination,
     interest: props.trip.interest || '',
+    nationality: props.trip.nationality ?? '',
     arrival: props.trip.arrival ?? '',
     departure: props.trip.departure ?? '',
     budget_cents: props.trip.budget_cents || 0,
@@ -316,51 +329,52 @@ const requirements = useForm({
     hotel_level: props.trip.hotel_level,
     notes: props.trip.notes || '',
 });
+function saveRequirements() {
+    requirements
+        .transform((data) =>
+            requirementsEditable.value
+                ? data
+                : { action: data.action, nationality: data.nationality },
+        )
+        .post(update.url(props.trip.id), { preserveScroll: true });
+}
 const action = useForm({
     action: '',
     note: '',
     owner_id: props.trip.owner_id || '',
 });
 const reviewNote = ref('');
-const followup = useForm({
-    action: 'followup',
-    note: '',
-    channel: 'Call',
-    outcome: 'Interested — waiting for our quotation',
-    next_date: '',
-    next_step: '',
-});
-const lost = useForm({ action: 'lose', reason: 'Price too high', note: '' });
-const showLostForm = ref(false);
 const followups = computed(() =>
-    [...(props.trip.history || [])].reverse().filter((entry) => entry.followup),
+    (props.trip.history ?? [])
+        .filter((entry): entry is LeadFollowUp => !!entry.followup)
+        .reverse(),
 );
+const latestFollowup = computed(() => followups.value[0]?.followup);
 const latestLost = computed(() =>
     [...(props.trip.history || [])].reverse().find((entry) => entry.lost),
 );
-const followupOpen = computed(
-    () =>
-        props.trip.owner_id &&
-        [
-            'new',
-            'quotation',
-            'changes',
-            'pending_approval',
-            'approved',
-            'accepted',
-            'sales_order',
-        ].includes(props.trip.stage),
-);
 function run(name: string) {
     if (action.processing) return;
+    const revisedPrice =
+        name === 'submit' && editable.value && program.price_cents !== props.trip.price_cents
+            ? program.price_cents
+            : undefined;
     action.action = name;
     action.note = name === 'return' ? reviewNote.value : '';
-    action.post(update.url(props.trip.id), {
-        preserveScroll: true,
-        onSuccess: () => {
-            if (name === 'return') reviewNote.value = '';
-        },
-    });
+    action
+        .transform((data) =>
+            revisedPrice === undefined ? data : { ...data, price_cents: revisedPrice },
+        )
+        .post(update.url(props.trip.id), {
+            preserveScroll: true,
+            onSuccess: () => {
+                if (name === 'return') reviewNote.value = '';
+                if (revisedPrice !== undefined) {
+                    program.defaults('price_cents', props.trip.price_cents);
+                    program.reset('price_cents');
+                }
+            },
+        });
 }
 function add(kind: string, custom = false) {
     program.program.push({
@@ -636,7 +650,7 @@ const printDocument = () => window.print();
                                 : 'L-' + trip.id
                         }}</span
                     ><span
-                        v-if="trip.customer_code"
+                        v-if="trip.stage === 'completed' && trip.customer_code"
                         class="sales-badge stage-won"
                         >Customer {{ trip.customer_code }}</span
                     ><small
@@ -759,11 +773,7 @@ const printDocument = () => window.print();
             </h2>
             <form
                 class="flow-body"
-                @submit.prevent="
-                    requirements.post(update.url(trip.id), {
-                        preserveScroll: true,
-                    })
-                "
+                @submit.prevent="saveRequirements"
             >
                 <div class="lead-requirements">
                     <label
@@ -888,7 +898,21 @@ const printDocument = () => window.print();
                         /><b v-else>{{
                             trip.interest || trip.destination
                         }}</b></label
-                    ><label style="grid-column: span 2"
+                    >
+                    <label>
+                        Nationality
+                        <input
+                            v-if="nationalityEditable"
+                            v-model.trim="requirements.nationality"
+                            maxlength="100"
+                            required
+                        />
+                        <b v-else>{{ trip.nationality || '—' }}</b>
+                        <small v-if="!hasNationality">
+                            Required before moving to the next step.
+                        </small>
+                    </label>
+                    <label style="grid-column: span 2"
                         >Trip notes &amp; preferences<input
                             v-if="requirementsEditable"
                             v-model="requirements.notes"
@@ -1024,10 +1048,12 @@ const printDocument = () => window.print();
                     {{ error }}
                 </p>
                 <button
-                    v-if="requirementsEditable"
+                    v-if="nationalityEditable"
                     class="flow-button primary"
                     style="margin-top: 14px"
-                    :disabled="requirements.processing"
+                    :disabled="
+                        requirements.processing || !requirements.nationality.trim()
+                    "
                 >
                     Save requirements
                 </button>
@@ -1553,7 +1579,12 @@ const printDocument = () => window.print();
                     </button>
                     <button
                         class="flow-button"
-                        :disabled="program.processing || !program.isDirty"
+                        :disabled="
+                            !hasNationality ||
+                            action.processing ||
+                            program.processing ||
+                            !program.isDirty
+                        "
                         @click="
                             program.post(update.url(trip.id), {
                                 preserveScroll: true,
@@ -1569,9 +1600,10 @@ const printDocument = () => window.print();
                         "
                         class="flow-button primary"
                         :disabled="
+                            !hasNationality ||
                             action.processing ||
                             program.processing ||
-                            program.isDirty ||
+                            programServicesDirty ||
                             requirements.isDirty
                         "
                         @click="run('submit')"
@@ -1588,7 +1620,7 @@ const printDocument = () => window.print();
                 >
                     <button
                         class="flow-button primary"
-                        :disabled="action.processing"
+                        :disabled="!hasNationality || action.processing"
                         @click="run('submit')"
                     >
                         Submit to Sales Manager
@@ -1618,7 +1650,7 @@ const printDocument = () => window.print();
                     <button
                         v-if="can('trips.approvals.approve')"
                         class="flow-button button-green"
-                        :disabled="action.processing"
+                        :disabled="!hasNationality || action.processing"
                         @click="run('approve')"
                     >
                         Approve quotation
@@ -1654,7 +1686,7 @@ const printDocument = () => window.print();
                             trip.stage === 'approved'
                         "
                         class="flow-button primary"
-                        :disabled="action.processing"
+                        :disabled="!hasNationality || action.processing"
                         @click="run('accept')"
                     >
                         Client accepted → create payment plan
@@ -1813,185 +1845,43 @@ const printDocument = () => window.print();
                 </div>
             </div>
         </section>
-        <section
-            v-if="followupOpen || followups.length"
-            class="flow-card no-print"
-        >
-            <h2>
-                Follow-ups — where we are with the client
-                <span v-if="followupOpen" class="hint">{{
-                    followups[0]?.followup?.next_date
-                        ? `Next: ${followups[0].followup.next_step || 'Contact the client'} · ${followups[0].followup.next_date}`
-                        : 'No next step planned'
-                }}</span>
+        <section v-if="trip.followup_open || followups.length" class="flow-card no-print">
+            <h2 class="followup-heading">
+                {{ trip.followup_open ? 'Follow-ups — where we are with the client' : 'Follow-ups' }}
+                <span v-if="trip.followup_open" class="hint">
+                    {{
+                        latestFollowup?.next_date
+                            ? `Next: ${latestFollowup.next_step || 'Contact the client'} · ${formatFollowUpDate(latestFollowup.next_date)}`
+                            : 'No next step planned'
+                    }}
+                </span>
             </h2>
             <div class="flow-body">
-                <form
-                    v-if="can('trips.file.create_followup') && followupOpen"
-                    class="followup-form lead-requirements"
-                    @submit.prevent="
-                        followup.post(update.url(trip.id), {
-                            preserveScroll: true,
-                            onSuccess: () =>
-                                followup.reset(
-                                    'note',
-                                    'next_date',
-                                    'next_step',
-                                ),
-                        })
-                    "
+                <LeadFollowUpEditor
+                    :key="trip.id"
+                    :trip-id="trip.id"
+                    :client-name="trip.name"
+                    :today="trip.payment_today"
+                    :can-follow-up="trip.followup_open && can('trips.file.create_followup')"
+                    :can-mark-lost="trip.followup_open && can('trips.lost.mark_lost')"
                 >
-                    <label
-                        >How
-                        <select v-model="followup.channel">
-                            <option>Call</option>
-                            <option>WhatsApp</option>
-                            <option>Email</option>
-                            <option>Meeting</option>
-                        </select></label
-                    >
-                    <label class="followup-outcome"
-                        >Where we are with the client
-                        <select v-model="followup.outcome">
-                            <option>
-                                Interested — waiting for our quotation
-                            </option>
-                            <option>Received the quotation — thinking</option>
-                            <option>Asked for changes</option>
-                            <option>
-                                Comparing prices with other companies
-                            </option>
-                            <option>
-                                Waiting for family / group to decide
-                            </option>
-                            <option>Ready to pay</option>
-                            <option>No reply yet</option>
-                        </select>
-                    </label>
-                    <label class="followup-note"
-                        >What happened
-                        <input
-                            v-model="followup.note"
-                            required
-                            placeholder="e.g. Called her — she wants one night less in Cairo"
-                    /></label>
-                    <label
-                        >Next follow-up
-                        <input v-model="followup.next_date" type="date"
-                    /></label>
-                    <label class="followup-next"
-                        >Next step
-                        <input
-                            v-model="followup.next_step"
-                            placeholder="e.g. Send the updated quotation"
-                    /></label>
-                    <button
-                        class="flow-button primary"
-                        :disabled="followup.processing || !followup.note.trim()"
-                    >
-                        Save follow-up
-                    </button>
-                    <p
-                        v-for="(error, key) in followup.errors"
-                        :key="key"
-                        class="flow-error followup-note"
-                    >
-                        {{ error }}
-                    </p>
-                </form>
-                <p v-if="!followups.length" class="flow-empty">
-                    No follow-ups yet.
-                </p>
-                <div
-                    v-for="(entry, i) in followups"
-                    :key="i"
-                    class="activity-entry"
-                >
-                    <div>
-                        <span class="flow-muted"
-                            >{{ entry.at }} · {{ entry.followup?.channel }} ·
-                            {{ entry.by }}</span
-                        > <span
-                            v-if="entry.followup?.outcome"
-                            class="sales-badge stage-blue"
-                            >{{ entry.followup.outcome }}</span
-                        >
-                    </div>
-                    <p>{{ entry.message }}</p>
-                    <p v-if="entry.followup?.next_date" class="flow-muted">
-                        Next:
-                        {{ entry.followup.next_step || 'Contact the client' }} —
-                        {{ entry.followup.next_date }}
-                    </p>
-                </div>
-                <template
-                    v-if="
-                        can('trips.lost.mark_lost') &&
-                        followupOpen &&
-                        !trip.order_code
-                    "
-                >
-                    <button
-                        v-if="!showLostForm"
-                        class="lost-link"
-                        @click="showLostForm = true"
-                    >
-                        Mark this lead as lost…
-                    </button>
-                    <form
-                        v-else
-                        class="followup-form lost-form lead-requirements"
-                        @submit.prevent="
-                            lost.post(update.url(trip.id), {
-                                preserveScroll: true,
-                                onSuccess: () => {
-                                    showLostForm = false;
-                                    lost.reset();
-                                },
-                            })
-                        "
-                    >
-                        <label
-                            >Reason
-                            <select v-model="lost.reason">
-                                <option>Price too high</option>
-                                <option>Booked with another company</option>
-                                <option>No reply from client</option>
-                                <option>Changed travel plans</option>
-                                <option>Budget too low</option>
-                                <option>Dates not available</option>
-                                <option>Other</option>
-                            </select></label
-                        >
-                        <label class="followup-next"
-                            >Details
-                            <input
-                                v-model="lost.note"
-                                placeholder="e.g. Booked with another agency"
-                        /></label>
-                        <div class="sales-actions">
-                            <button
-                                class="flow-button primary"
-                                :disabled="lost.processing"
-                            >
-                                Mark as lost</button
-                            ><button
-                                type="button"
-                                class="flow-button"
-                                @click="showLostForm = false"
-                            >
-                                Cancel
-                            </button>
+                    <p v-if="!followups.length" class="flow-empty">No follow-ups yet.</p>
+                    <div v-for="(entry, index) in followups" :key="index" class="followup-entry">
+                        <div>
+                            <span class="flow-muted">
+                                {{ formatFollowUpDate(entry.at) }}
+                                <template v-if="entry.followup.channel"> · {{ entry.followup.channel }}</template>
+                                · {{ entry.by }}
+                            </span>
+                            <FollowUpOutcome :outcome="entry.followup.outcome" />
                         </div>
-                        <p
-                            v-for="(error, key) in lost.errors"
-                            :key="key"
-                            class="flow-error followup-note"
-                        >
-                            {{ error }}
+                        <p class="followup-message">{{ entry.message }}</p>
+                        <p v-if="entry.followup.next_date" class="flow-muted followup-next">
+                            Next: {{ entry.followup.next_step || 'Contact the client' }} —
+                            {{ formatFollowUpDate(entry.followup.next_date) }}
                         </p>
-                    </form>
-                </template>
+                    </div>
+                </LeadFollowUpEditor>
             </div>
         </section>
         <section class="flow-card no-print">
@@ -2180,8 +2070,8 @@ const printDocument = () => window.print();
     display: flex;
     align-items: center;
     gap: 10px;
-    background: #1f2433;
-    color: #e5e7eb;
+    background: #fff1f2;
+    color: #7c1117;
     border-radius: 10px;
     padding: 10px 14px;
     margin-bottom: 16px;
@@ -2225,9 +2115,6 @@ const printDocument = () => window.print();
 }
 .lead-overview .sales-stepper {
     border-top: 1px solid #eef0f3;
-}
-.lead-viewing b {
-    color: #fff;
 }
 .lead-overview h1 .sales-badge {
     margin-left: 8px;
@@ -2412,42 +2299,23 @@ td .sales-actions {
 .template-footer {
     border-top-style: dashed;
 }
-.followup-form {
-    padding: 10px 12px;
-    border: 1px solid #e8eaef;
-    border-radius: 10px;
-    gap: 8px;
+.followup-heading {
+    justify-content: space-between;
+    flex-wrap: wrap;
 }
-.followup-form button,
-.followup-form .sales-actions {
-    align-self: end;
-    margin-top: 0;
+.followup-entry {
+    padding: 8px 0;
+    border-bottom: 1px solid #f3f4f6;
+    font-size: 12px;
 }
-.followup-outcome {
-    grid-column: span 3;
+.followup-entry .sales-badge {
+    margin-left: 4px;
 }
-.followup-note {
-    grid-column: 1 / -1;
+.followup-message {
+    margin-top: 3px;
 }
 .followup-next {
-    grid-column: span 2;
-}
-.lost-link {
-    display: block;
-    margin: 10px 0 0 auto;
-    color: #b91c1c;
-    font-size: 12px;
-    font-weight: 600;
-}
-.lost-form {
-    margin-top: 10px;
-    background: #fff7f7;
-    border-color: #fecaca;
-}
-@media (max-width: 900px) {
-    .followup-outcome {
-        grid-column: 1 / -1;
-    }
+    margin-top: 2px;
 }
 .activity-entry {
     padding: 6px 0;
@@ -2475,7 +2343,7 @@ td .sales-actions {
     color: #1f2433;
 }
 .trip-document::backdrop {
-    background: #1f243380;
+    background: var(--flow-backdrop, #650d1373);
 }
 .trip-quotation {
     width: min(942px, calc(100% - 24px));

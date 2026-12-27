@@ -340,7 +340,7 @@ const duration = computed(() => {
                                 }}
                             </td>
                             <td>
-                                <template v-if="trip.customer_code"
+                                <template v-if="trip.stage === 'completed'"
                                     ><span class="sales-badge stage-won"
                                         >Won</span
                                     > <span class="sales-badge stage-green"

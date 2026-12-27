@@ -2,7 +2,7 @@
 import { index as rolesIndex } from '@/routes/roles';
 import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
 import { ref } from 'vue';
-import { store, update } from '@/routes/users';
+import { destroy, store, update } from '@/routes/users';
 type Account = {
     id: number;
     name: string;
@@ -10,6 +10,7 @@ type Account = {
     role: string;
     team: string | null;
     active: boolean;
+    can_delete: boolean;
 };
 const props = defineProps<{
     users: Account[];
@@ -37,6 +38,8 @@ const edit = useForm({
     active: true,
 });
 const saved = ref(false);
+const deleting = ref<number | null>(null);
+const removal = useForm<Record<string, never>>({});
 function start(user: Account) {
     editing.value = user.id;
     edit.name = user.name;
@@ -64,6 +67,18 @@ function save() {
             },
             onFinish: () => edit.reset('password', 'password_confirmation'),
         });
+}
+function remove(user: Account) {
+    removal.delete(destroy.url(user.id), {
+        preserveScroll: true,
+        onSuccess: () => {
+            deleting.value = null;
+            if (editing.value === user.id) {
+                editing.value = null;
+                edit.reset();
+            }
+        },
+    });
 }
 </script>
 <template>
@@ -152,7 +167,7 @@ function save() {
                             <td>{{ roles[user.role] }}</td>
                             <td>{{ user.team || '—' }}</td>
                             <td>{{ user.active ? 'Active' : 'Disabled' }}</td>
-                            <td>
+                            <td class="account-actions">
                                 <button
                                     v-if="
                                         can('users.update') &&
@@ -171,6 +186,36 @@ function save() {
                                     class="flow-muted"
                                     >Your account</span
                                 >
+                                <template v-if="user.can_delete">
+                                    <button
+                                        v-if="deleting !== user.id"
+                                        type="button"
+                                        class="flow-button"
+                                        :disabled="removal.processing"
+                                        @click="
+                                            removal.clearErrors();
+                                            deleting = user.id;
+                                        "
+                                    >Delete user</button>
+                                    <template v-else>
+                                        <span class="flow-muted">Delete this account?</span>
+                                        <button
+                                            type="button"
+                                            class="flow-button primary"
+                                            :disabled="removal.processing || edit.processing"
+                                            @click="remove(user)"
+                                        >Delete</button>
+                                        <button
+                                            type="button"
+                                            class="flow-button"
+                                            :disabled="removal.processing"
+                                            @click="deleting = null"
+                                        >Cancel</button>
+                                        <p v-if="removal.errors.user" class="flow-error" role="alert">
+                                            {{ removal.errors.user }}
+                                        </p>
+                                    </template>
+                                </template>
                             </td>
                         </tr>
                     </tbody>
@@ -265,3 +310,9 @@ function save() {
         </section>
     </div>
 </template>
+
+<style scoped>
+.account-actions > :is(.flow-button, .flow-muted) {
+    margin-inline-end: 6px;
+}
+</style>

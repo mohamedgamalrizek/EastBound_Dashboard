@@ -271,7 +271,7 @@ class B2bController extends Controller
                         $booking->cost_cents = $pricing['cost_cents'];
                         $booking->price_lines = [['label' => 'Tailor-made: '.$booking->snapshot['title'], 'amount_cents' => $pricing['total_cents']]];
                     }
-                    $partner = User::lockForUpdate()->findOrFail($booking->user_id);
+                    $partner = $booking->user()->lockForUpdate()->firstOrFail();
                     if ($partner->payment_terms === 'Credit') {
                         $outstanding = PartnerBooking::where('user_id', $partner->id)->whereIn('status', ['Approved', 'Reservation'])->get()->sum(fn (PartnerBooking $b): int => max(0, $b->total_cents - $b->receivedCents()));
                         if ($booking->total_cents > $partner->credit_limit_cents - $outstanding) {
@@ -335,7 +335,7 @@ class B2bController extends Controller
         if (PartnerBooking::where('user_id', $user->id)->exists()) {
             throw ValidationException::withMessages(['partner' => 'This agency has booking history. Deactivate its access instead of deleting it.']);
         }
-        $user->delete();
+        $user->forceDelete();
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Partner account deleted.']);
 
         return back();

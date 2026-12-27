@@ -48,7 +48,7 @@ it('routes approval requests and payment verification through the real trip work
     $manager = User::factory()->create(['role' => 'manager']);
     $owner = User::factory()->create(['role' => 'rep']);
     $accountant = User::factory()->create(['role' => 'accounting']);
-    $trip = Trip::factory()->create(['owner_id' => $owner->id, 'stage' => 'quotation', 'price_cents' => 100000, 'program' => [['kind' => 'activity', 'name' => 'Tour']]]);
+    $trip = Trip::factory()->create(['owner_id' => $owner->id, 'stage' => 'quotation', 'nationality' => 'Egyptian', 'price_cents' => 100000, 'program' => [['kind' => 'activity', 'name' => 'Tour']]]);
     $this->actingAs($owner)->post(route('trips.update', $trip), ['action' => 'submit'])->assertSessionHasNoErrors();
     expect(inboxTitles($manager))->toContain('Quotation awaiting approval');
     expect(inboxTitles($accountant))->not->toContain('Quotation awaiting approval');

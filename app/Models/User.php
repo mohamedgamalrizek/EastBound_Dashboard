@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Carbon;
@@ -34,7 +35,7 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
 class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, Notifiable, PasskeyAuthenticatable, TwoFactorAuthenticatable;
+    use HasFactory, Notifiable, PasskeyAuthenticatable, SoftDeletes, TwoFactorAuthenticatable;
 
     public function accessRole(): BelongsTo
     {
@@ -44,6 +45,13 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
     public function workflowRole(): string
     {
         return $this->accessRole?->profile ?? 'none';
+    }
+
+    public function canViewLeadFollowUps(): bool
+    {
+        return in_array($this->workflowRole(), ['rep', 'manager', 'gm', 'ceo'], true)
+            && $this->can('trips.leads.view')
+            && $this->can('trips.file.view');
     }
 
     public function usesB2bStaffPortal(): bool

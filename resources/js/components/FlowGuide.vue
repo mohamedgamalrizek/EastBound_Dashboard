@@ -94,7 +94,7 @@ const steps = [
 .guide-overlay {
     position: fixed;
     inset: 0;
-    background: #10182788;
+    background: var(--flow-backdrop);
     z-index: 100;
     display: grid;
     place-items: center;

@@ -35,8 +35,6 @@ type Trip = {
     price_cents: number;
     cost_cents?: number;
     order_code: string;
-    customer_code: string;
-    customer_since: string | null;
     created_at: string;
     last_activity: string | null;
     received_cents: number;
@@ -60,7 +58,6 @@ const can = (p: string) =>
     (page.props.flow as { permissions: string[] }).permissions.includes(p);
 const titles: Record<string, string> = {
     assign: 'Assign Leads',
-    customers: 'Customers',
     quotations: 'Quotations',
     approvals: 'Pending Approval',
     orders: 'Sales Orders',
@@ -70,8 +67,6 @@ const titles: Record<string, string> = {
 };
 const descriptions: Record<string, string> = {
     assign: "Every new lead from the websites lands here first. Pick the sales owner — the team that matches the website language is marked ★. As soon as you assign, the lead appears in that rep's My Tasks and bell, and their response timer starts.",
-    customers:
-        'Customers appear here after Accounting closes their trip.',
     approvals:
         'When Sales submits a trip program, it appears here for the Sales Manager. Open it to approve or request changes.',
     orders: 'Sales Orders stay here after the trip is closed.',
@@ -82,7 +77,6 @@ const descriptions: Record<string, string> = {
 };
 const empty: Record<string, string> = {
     assign: 'All leads are assigned. ✓',
-    customers: 'No customers yet.',
     quotations: 'No quotations yet.',
     approvals: 'No quotations waiting for approval.',
     orders: 'No sales orders yet.',
@@ -91,7 +85,7 @@ const empty: Record<string, string> = {
     payments: 'No customer payments yet.',
 };
 const group = computed(() =>
-    ['assign', 'customers'].includes(props.view)
+    props.view === 'assign'
         ? 'CRM & Leads'
         : ['reservations', 'confirmed'].includes(props.view)
           ? 'Operations'
@@ -283,58 +277,6 @@ const today = new Date().toISOString().slice(0, 10);
                                         </option>
                                     </select>
                                     <MoveLeadToTrash v-if="t.can_delete_lead" :lead-id="t.id" />
-                                </td>
-                            </tr>
-                        </tbody></template
-                    >
-                    <template v-else-if="view === 'customers'"
-                        ><thead>
-                            <tr>
-                                <th>Customer</th>
-                                <th>Contact</th>
-                                <th>Country / Lang</th>
-                                <th>Owner</th>
-                                <th>First payment</th>
-                                <th>Sales order</th>
-                                <th class="n">Trip value</th>
-                                <th class="n">Paid</th>
-                                <th></th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr v-for="t in trips.data" :key="t.id">
-                                <td>
-                                    <b>{{ t.name }}</b
-                                    ><small
-                                        ><span class="sales-badge stage-won">{{
-                                            t.customer_code
-                                        }}</span></small
-                                    >
-                                </td>
-                                <td>
-                                    {{ t.phone }}<small>{{ t.email }}</small>
-                                </td>
-                                <td>
-                                    {{ t.country
-                                    }}<small>{{ t.language }}</small>
-                                </td>
-                                <td>
-                                    {{ t.owner?.name
-                                    }}<small>{{ t.owner?.team }}</small>
-                                </td>
-                                <td>{{ date(t.customer_since) }}</td>
-                                <td>
-                                    <b class="queue-link">{{ t.order_code }}</b
-                                    ><small
-                                        ><FlowStage :stage="t.stage"
-                                    /></small>
-                                </td>
-                                <td class="n">{{ money(t.price_cents) }}</td>
-                                <td class="n">{{ money(t.received_cents) }}</td>
-                                <td>
-                                    <Link :href="show(t.id)" class="flow-button"
-                                        >Open</Link
-                                    >
                                 </td>
                             </tr>
                         </tbody></template

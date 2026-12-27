@@ -857,7 +857,7 @@ function removeRole() {
     padding: 20px;
 }
 .access-dialog::backdrop {
-    background: #13172680;
+    background: var(--flow-backdrop, #650d1373);
 }
 .access-dialog p {
     margin: 8px 0;

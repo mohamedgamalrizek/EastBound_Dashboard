@@ -545,7 +545,7 @@ function download() {
 }
 .revenue-bar {
     height: 10px;
-    background: #1f2433;
+    background: #c75c66;
     border-radius: 5px;
 }
 .cost-bar {

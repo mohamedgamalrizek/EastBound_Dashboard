@@ -88,10 +88,12 @@ it('shows the sales rep’s quotations after handover without exposing program c
 });
 
 it('supports direct receipt confirmation and creates one customer invoice', function () {
-    $trip = Trip::factory()->create(['stage' => 'accepted', 'payments' => [['label' => 'Down payment', 'amount_cents' => 30000, 'due' => '2027-01-01', 'status' => 'due']]]);
+    $trip = Trip::factory()->create(['stage' => 'accepted', 'nationality' => 'Egyptian', 'payments' => [['label' => 'Down payment', 'amount_cents' => 30000, 'due' => '2027-01-01', 'status' => 'due']]]);
     $this->actingAs(User::factory()->create(['role' => 'accounting']))->post(route('trips.update', $trip), ['action' => 'confirm', 'payment' => 0])->assertRedirect();
-    expect($trip->fresh()->invoice_code)->not->toBeNull();
+    expect($trip->fresh())->stage->toBe('sales_order')->invoice_code->not->toBeNull()->customer_code->toBeNull();
     expect($trip->fresh()->payments[0]['status'])->toBe('confirmed');
+    $this->get(route('trips.index', ['view' => 'customers']))->assertInertia(fn (Assert $page) => $page
+        ->component('Customers')->has('customers', 0));
     $this->post(route('trips.update', $trip), ['action' => 'confirm', 'payment' => 0])->assertConflict();
 });
 
